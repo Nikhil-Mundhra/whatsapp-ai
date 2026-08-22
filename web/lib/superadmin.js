@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual, randomBytes } from "crypto";
+import { createHmac, createHash, timingSafeEqual, randomBytes } from "crypto";
 import { kv } from "./polls.js";
 import { createJwt, verifyJwt } from "./jwt.js";
 import { getConnection, getBridgeHeaders, getBridgeUrl } from "./connections.js";
@@ -46,16 +46,13 @@ export function getSuperadminPhone() {
 
 /**
  * Secure constant-time string comparison.
+ * Uses SHA-256 pre-hashing to ensure fixed 32-byte buffers and prevent length-leaks.
  */
 export function secureCompare(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
-  const bufA = Buffer.from(a);
-  const bufB = Buffer.from(b);
-  if (bufA.length !== bufB.length) {
-    timingSafeEqual(bufA, bufA);
-    return false;
-  }
-  return timingSafeEqual(bufA, bufB);
+  const hashA = createHash("sha256").update(a, "utf8").digest();
+  const hashB = createHash("sha256").update(b, "utf8").digest();
+  return timingSafeEqual(hashA, hashB);
 }
 
 /**
@@ -390,11 +387,13 @@ export async function verifySuperadminSession(tokenOrReq) {
 
   if (!token) return false;
 
-  // Check revocation
-  if (globalThis.__superadminRevokedFallback.has(token)) return false;
+  const tokenKey = createHash("sha256").update(String(token).trim()).digest("hex");
+
+  // Check revocation (check hashed key, fallback to raw key)
+  if (globalThis.__superadminRevokedFallback.has(tokenKey) || globalThis.__superadminRevokedFallback.has(token)) return false;
   if (kv) {
     try {
-      const isRevoked = await kv.get(SUPERADMIN_REVOKED_PREFIX + token);
+      const isRevoked = (await kv.get(SUPERADMIN_REVOKED_PREFIX + tokenKey)) || (await kv.get(SUPERADMIN_REVOKED_PREFIX + token));
       if (isRevoked) return false;
     } catch {}
   }

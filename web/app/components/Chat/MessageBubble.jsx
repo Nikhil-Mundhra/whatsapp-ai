@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { DoubleCheckIcon, RobotIcon, ImageIcon } from "../Icons/WhatsAppIcons";
+import { MessageStatusIcon, RobotIcon, ImageIcon } from "../Icons/WhatsAppIcons";
 import { FormattedMessage } from "./FormattedMessage";
 
 function formatTime(timestamp) {
@@ -161,7 +161,7 @@ export function MessageBubble({ message }) {
         {/* Timestamp & Status Metadata */}
         <div className="wa-bubble-meta">
           <span>{time}</span>
-          {isOutgoing && <DoubleCheckIcon isRead={true} size={15} />}
+          {isOutgoing && <MessageStatusIcon status={message.status || (isAi ? "sent" : "read")} size={15} />}
         </div>
       </div>
     </div>

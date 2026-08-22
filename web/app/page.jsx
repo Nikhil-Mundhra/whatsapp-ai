@@ -114,6 +114,10 @@ export default function Home() {
     visionEnabled: true,
     visionApiKey: "",
     visionModel: "gemini-2.0-flash",
+    calendarFeedUrl: "",
+    calendars: [],
+    timezone: "UTC",
+    searchEnabled: true,
   });
   const [savingConfig, setSavingConfig] = useState(false);
   const [configSuccess, setConfigSuccess] = useState("");
@@ -306,6 +310,7 @@ export default function Home() {
               lastMessage: m.content || m.body || "",
               lastMessageTime: m.timestamp || null,
               lastIsFromMe: Boolean(m.isFromMe || m.is_from_me),
+              lastMessageStatus: m.status || (m.isFromMe || m.is_from_me ? "sent" : "delivered"),
               isGroup,
               aliases: [jid, clean, num].filter(Boolean),
             });
@@ -317,6 +322,7 @@ export default function Home() {
               existing.lastMessage = m.content || m.body || "";
               existing.lastMessageTime = m.timestamp;
               existing.lastIsFromMe = Boolean(m.isFromMe || m.is_from_me);
+              existing.lastMessageStatus = m.status || (m.isFromMe || m.is_from_me ? "sent" : "delivered");
             }
             if (name && !name.match(/^\+?\d+$/)) {
               existing.name = name;
@@ -854,6 +860,7 @@ export default function Home() {
       timestamp: new Date().toISOString(),
       isFromMe: true,
       isAi: false,
+      status: "pending",
     };
 
     // Optimistically display in timeline
@@ -886,16 +893,26 @@ export default function Home() {
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
         console.error("Failed to send WhatsApp message:", errData.error || res.status);
+        setMessages((prev) =>
+          prev.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m))
+        );
       } else {
         const data = await res.json();
         if (data.messageId) {
           setMessages((prev) =>
-            prev.map((m) => (m.id === tempId ? { ...m, id: data.messageId } : m))
+            prev.map((m) => (m.id === tempId ? { ...m, id: data.messageId, status: "sent" } : m))
+          );
+        } else {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempId ? { ...m, status: "sent" } : m))
           );
         }
       }
     } catch (err) {
       console.error("Network error sending WhatsApp message:", err);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, status: "failed" } : m))
+      );
     } finally {
       setIsSendingMessage(false);
       setTimeout(() => fetchDashboardData(), 1000);
@@ -1086,6 +1103,10 @@ export default function Home() {
           visionEnabled: configForm.visionEnabled,
           visionApiKey: configForm.visionApiKey || undefined,
           visionModel: configForm.visionModel,
+          calendarFeedUrl: configForm.calendarFeedUrl,
+          calendars: configForm.calendars,
+          timezone: configForm.timezone,
+          searchEnabled: configForm.searchEnabled,
         }),
       });
       let data = {};
@@ -1498,6 +1519,7 @@ export default function Home() {
           visionApiKeyMasked={connInfo?.connection?.visionApiKeyMasked || (connInfo?.connection?.visionApiKeySet ? "••••••••••••" : "")}
           calendarFeedUrlSet={Boolean(connInfo?.connection?.calendarFeedUrlSet || connInfo?.connection?.calendarFeedUrl)}
           calendarFeedUrlMasked={connInfo?.connection?.calendarFeedUrlMasked || (connInfo?.connection?.calendarFeedUrl ? "••••••••••••" : "")}
+          calendars={connInfo?.connection?.calendars || []}
         />
       </div>
 

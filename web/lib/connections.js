@@ -1,4 +1,4 @@
-import { randomBytes } from "crypto";
+import { randomBytes, createHash } from "crypto";
 import { kv } from "./polls.js";
 import { createJwt, verifyJwt, decodeJwt, SESSION_TTL_SECONDS } from "./jwt.js";
 
@@ -17,6 +17,11 @@ globalThis.__connectionsFallback = globalThis.__connectionsFallback || new Map()
 globalThis.__otpFallback = globalThis.__otpFallback || new Map();
 globalThis.__sessionFallback = globalThis.__sessionFallback || new Map();
 globalThis.__revokedTokensFallback = globalThis.__revokedTokensFallback || new Set();
+
+export function hashToken(token) {
+  if (!token) return "";
+  return createHash("sha256").update(String(token).trim()).digest("hex");
+}
 
 export function getBridgeUrl() {
   return (process.env.BRIDGE_URL || "http://35.255.130.255:8080").replace(/\/$/, "");
@@ -74,6 +79,24 @@ export function maskCalendarUrl(url) {
     if (clean.length <= 15) return clean.slice(0, 4) + "••••••";
     return clean.slice(0, 10) + "••••••••" + clean.slice(-8);
   }
+}
+
+export function maskCalendarFeeds(calendars) {
+  if (!Array.isArray(calendars)) return [];
+  return calendars.map((cal, idx) => {
+    const id = cal?.id || `cal_${idx + 1}`;
+    const name = cal?.name || `Calendar ${idx + 1}`;
+    const url = typeof cal?.url === "string" ? cal.url.trim() : "";
+    const enabled = cal?.enabled !== false;
+    return {
+      id,
+      name,
+      url,
+      urlSet: Boolean(url),
+      urlMasked: maskCalendarUrl(url),
+      enabled,
+    };
+  });
 }
 
 export async function createConnection(config = {}) {
@@ -416,10 +439,12 @@ export async function verifyConnectionOtp(hash, inputOtp) {
     } catch {}
   }
 
+  const tokenKey = hashToken(sessionToken);
+  globalThis.__sessionFallback.set(tokenKey, sessionRecord);
   globalThis.__sessionFallback.set(sessionToken, sessionRecord);
   if (kv) {
     try {
-      await kv.set(SESSION_PREFIX + sessionToken, JSON.stringify(sessionRecord), { ex: SESSION_TTL_SECONDS });
+      await kv.set(SESSION_PREFIX + tokenKey, JSON.stringify(sessionRecord), { ex: SESSION_TTL_SECONDS });
     } catch (err) {
       console.error("[kv verifyConnectionOtp session set error]", err);
     }
@@ -439,13 +464,15 @@ export async function verifySession(hash, token) {
 
   if (!cleanHash || !cleanToken) return false;
 
-  // Check if token was explicitly revoked
-  if (globalThis.__revokedTokensFallback.has(cleanToken)) {
+  const tokenKey = hashToken(cleanToken);
+
+  // Check if token was explicitly revoked (check hashed key, with fallback to legacy raw key)
+  if (globalThis.__revokedTokensFallback.has(tokenKey) || globalThis.__revokedTokensFallback.has(cleanToken)) {
     return false;
   }
   if (kv) {
     try {
-      const isRevoked = await kv.get(REVOKED_PREFIX + cleanToken);
+      const isRevoked = (await kv.get(REVOKED_PREFIX + tokenKey)) || (await kv.get(REVOKED_PREFIX + cleanToken));
       if (isRevoked) return false;
     } catch {}
   }
@@ -464,7 +491,7 @@ export async function verifySession(hash, token) {
   let sessionRecord = null;
   if (kv) {
     try {
-      const raw = await kv.get(SESSION_PREFIX + cleanToken);
+      const raw = (await kv.get(SESSION_PREFIX + tokenKey)) || (await kv.get(SESSION_PREFIX + cleanToken));
       if (raw) {
         sessionRecord = typeof raw === "string" ? JSON.parse(raw) : raw;
       }
@@ -473,15 +500,17 @@ export async function verifySession(hash, token) {
     }
   }
   if (!sessionRecord) {
-    sessionRecord = globalThis.__sessionFallback.get(cleanToken);
+    sessionRecord = globalThis.__sessionFallback.get(tokenKey) || globalThis.__sessionFallback.get(cleanToken);
   }
 
   if (!sessionRecord) return false;
   if (String(sessionRecord.hash || "").trim().toUpperCase() !== cleanHash) return false;
   if (Date.now() > sessionRecord.expiresAt) {
+    globalThis.__sessionFallback.delete(tokenKey);
     globalThis.__sessionFallback.delete(cleanToken);
     if (kv) {
       try {
+        await kv.del(SESSION_PREFIX + tokenKey);
         await kv.del(SESSION_PREFIX + cleanToken);
       } catch {}
     }
@@ -503,10 +532,12 @@ export async function createSessionForConnection(hash) {
     expiresAt: Date.now() + SESSION_TTL_SECONDS * 1000,
   };
 
+  const tokenKey = hashToken(sessionToken);
+  globalThis.__sessionFallback.set(tokenKey, sessionRecord);
   globalThis.__sessionFallback.set(sessionToken, sessionRecord);
   if (kv) {
     try {
-      await kv.set(SESSION_PREFIX + sessionToken, JSON.stringify(sessionRecord), { ex: SESSION_TTL_SECONDS });
+      await kv.set(SESSION_PREFIX + tokenKey, JSON.stringify(sessionRecord), { ex: SESSION_TTL_SECONDS });
     } catch (err) {
       console.error("[kv createSessionForConnection error]", err);
     }
@@ -524,12 +555,17 @@ export async function revokeSession(token) {
   const cleanToken = String(token || "").trim();
   if (!cleanToken) return;
 
+  const tokenKey = hashToken(cleanToken);
+
+  globalThis.__revokedTokensFallback.add(tokenKey);
   globalThis.__revokedTokensFallback.add(cleanToken);
+  globalThis.__sessionFallback.delete(tokenKey);
   globalThis.__sessionFallback.delete(cleanToken);
 
   if (kv) {
     try {
-      await kv.set(REVOKED_PREFIX + cleanToken, "1", { ex: SESSION_TTL_SECONDS });
+      await kv.set(REVOKED_PREFIX + tokenKey, "1", { ex: SESSION_TTL_SECONDS });
+      await kv.del(SESSION_PREFIX + tokenKey);
       await kv.del(SESSION_PREFIX + cleanToken);
     } catch (err) {
       console.error("[kv revokeSession error]", err);

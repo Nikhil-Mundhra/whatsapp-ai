@@ -20,6 +20,71 @@ export function DoubleCheckIcon({ className = "", isRead = true, size = 16 }) {
   );
 }
 
+export function SingleCheckIcon({ className = "", size = 16, color = "#8696a0" }) {
+  return (
+    <svg
+      viewBox="0 0 16 11"
+      width={size}
+      height={size * 0.6875}
+      fill="none"
+      className={className}
+      style={{ display: "inline-block", verticalAlign: "middle" }}
+    >
+      <path
+        d="M11.05 1.25L4.85 7.45L2.15 4.75L1.25 5.65L4.85 9.25L11.95 2.15L11.05 1.25Z"
+        fill={color}
+      />
+    </svg>
+  );
+}
+
+export function MessageStatusIcon({ status = "read", size = 15, className = "" }) {
+  const normStatus = (status || "").toLowerCase();
+  switch (normStatus) {
+    case "pending":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          width={size}
+          height={size}
+          fill="none"
+          stroke="#8696a0"
+          strokeWidth="1.6"
+          className={className}
+          style={{ display: "inline-block", verticalAlign: "middle" }}
+        >
+          <circle cx="8" cy="8" r="6" />
+          <polyline points="8 4.5 8 8 10.5 9.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      );
+    case "failed":
+    case "error":
+      return (
+        <svg
+          viewBox="0 0 16 16"
+          width={size}
+          height={size}
+          fill="none"
+          stroke="#ea0038"
+          strokeWidth="1.6"
+          className={className}
+          style={{ display: "inline-block", verticalAlign: "middle" }}
+        >
+          <circle cx="8" cy="8" r="6" />
+          <line x1="8" y1="5" x2="8" y2="8.5" strokeLinecap="round" />
+          <circle cx="8" cy="11" r="0.75" fill="#ea0038" />
+        </svg>
+      );
+    case "sent":
+      return <SingleCheckIcon size={size} color="#8696a0" className={className} />;
+    case "delivered":
+      return <DoubleCheckIcon size={size} isRead={false} className={className} />;
+    case "read":
+    default:
+      return <DoubleCheckIcon size={size} isRead={true} className={className} />;
+  }
+}
+
 export function SearchIcon({ size = 18, color = "#54656f" }) {
   return (
     <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -525,6 +590,17 @@ export function LocationPinIcon({ size = 16, color = "currentColor" }) {
     <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
       <circle cx="12" cy="10" r="3"></circle>
+    </svg>
+  );
+}
+
+export function TrashIcon({ size = 16, color = "currentColor" }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="3 6 5 6 21 6"></polyline>
+      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+      <line x1="10" y1="11" x2="10" y2="17"></line>
+      <line x1="14" y1="11" x2="14" y2="17"></line>
     </svg>
   );
 }

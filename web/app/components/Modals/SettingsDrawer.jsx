@@ -15,6 +15,8 @@ import {
   ImageIcon,
   CalendarIcon,
   SearchIcon,
+  PlusIcon,
+  TrashIcon,
 } from "../Icons/WhatsAppIcons";
 import { ContactPicker } from "../UI/ContactPicker";
 
@@ -60,25 +62,44 @@ export function SettingsDrawer({
   visionApiKeyMasked = "",
   calendarFeedUrlSet = false,
   calendarFeedUrlMasked = "",
+  calendars = [],
 }) {
   const [isEditingKey, setIsEditingKey] = useState(!aiApiKeySet);
   const [isEditingGroqKey, setIsEditingGroqKey] = useState(false);
   const [isEditingVisionKey, setIsEditingVisionKey] = useState(false);
-  const [isEditingCalendar, setIsEditingCalendar] = useState(false);
+  const [isAddingCalendar, setIsAddingCalendar] = useState(false);
+  const [newCalName, setNewCalName] = useState("");
+  const [newCalUrl, setNewCalUrl] = useState("");
+  const [editingCalId, setEditingCalId] = useState(null);
+  const [editCalName, setEditCalName] = useState("");
+  const [editCalUrl, setEditCalUrl] = useState("");
 
   useEffect(() => {
     if (isOpen) {
       setIsEditingKey(!aiApiKeySet);
       setIsEditingGroqKey(false);
       setIsEditingVisionKey(false);
-      setIsEditingCalendar(false);
+      setIsAddingCalendar(false);
+      setEditingCalId(null);
+      setNewCalName("");
+      setNewCalUrl("");
+      setEditCalName("");
+      setEditCalUrl("");
     }
-  }, [isOpen, aiApiKeySet, groqApiKeySet, visionApiKeySet, calendarFeedUrlSet]);
+  }, [isOpen, aiApiKeySet, groqApiKeySet, visionApiKeySet, calendarFeedUrlSet, calendars]);
 
   if (!isOpen) return null;
 
   const isVoiceTranscriptionActive = configForm.voiceNoteTranscriptionEnabled !== false;
   const isVisionActive = configForm.visionEnabled !== false;
+
+  const currentCalendars = (Array.isArray(configForm.calendars) && configForm.calendars.length > 0)
+    ? configForm.calendars
+    : (Array.isArray(calendars) && calendars.length > 0)
+    ? calendars
+    : (configForm.calendarFeedUrl || calendarFeedUrlSet)
+    ? [{ id: "default", name: "Primary Calendar", url: configForm.calendarFeedUrl || "", urlMasked: calendarFeedUrlMasked, enabled: true }]
+    : [];
 
   return (
     <div className="wa-settings-drawer-backdrop" onClick={onClose}>
@@ -1158,203 +1179,467 @@ export function SettingsDrawer({
           {/* Phase 5.1: Calendar & Free-Busy Availability Grounding */}
           <div className="wa-card">
             <div style={{ display: "grid", gap: 12 }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <div
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    width: 28,
-                    height: 28,
-                    borderRadius: 6,
-                    background: (calendarFeedUrlSet || configForm.calendarFeedUrl) ? "rgba(0, 168, 132, 0.15)" : "var(--wa-input-bg)",
-                    color: (calendarFeedUrlSet || configForm.calendarFeedUrl) ? "#00a884" : "var(--wa-text-secondary)",
-                  }}
-                >
-                  <CalendarIcon size={16} color="currentColor" />
-                </div>
-                <div>
-                  <span style={{ fontWeight: 600, fontSize: 13, color: "var(--wa-text-primary)", display: "block" }}>
-                    Calendar & Availability Grounding
-                  </span>
-                  <span style={{ fontSize: 11, color: "var(--wa-text-secondary)" }}>
-                    Sync read-only iCal feed for sub-2ms free/busy scheduling
-                  </span>
-                </div>
-              </div>
-
-              {/* Feed URL Input */}
-              <div style={{ display: "grid", gap: 6, paddingTop: 4, borderTop: "1px solid var(--wa-border)" }}>
-                <label style={{ fontSize: 12, color: "var(--wa-text-secondary)", display: "block" }}>
-                  Private iCal / ICS Feed (Google, Apple, or Outlook)
-                </label>
-
-                {(calendarFeedUrlSet || configForm.calendarFeedUrl) && !isEditingCalendar ? (
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <div
                     style={{
-                      display: "flex",
+                      display: "inline-flex",
                       alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "8px 12px",
+                      justifyContent: "center",
+                      width: 28,
+                      height: 28,
                       borderRadius: 6,
-                      border: "1px solid var(--wa-border-strong)",
-                      backgroundColor: "var(--wa-input-bg)",
-                      gap: 8,
+                      background: currentCalendars.length > 0 ? "rgba(0, 168, 132, 0.15)" : "var(--wa-input-bg)",
+                      color: currentCalendars.length > 0 ? "#00a884" : "var(--wa-text-secondary)",
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
-                      <div
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          width: 26,
-                          height: 26,
-                          borderRadius: 6,
-                          background: "rgba(16, 185, 129, 0.15)",
-                          color: "#10b981",
-                          flexShrink: 0,
-                        }}
-                      >
-                        <CalendarIcon size={14} color="#10b981" />
-                      </div>
-                      <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                        <span
-                          style={{
-                            fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-                            fontSize: 13,
-                            fontWeight: 600,
-                            color: "var(--wa-text-primary)",
-                            letterSpacing: "0.5px",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {calendarFeedUrlMasked || (configForm.calendarFeedUrl ? (configForm.calendarFeedUrl.length > 20 ? configForm.calendarFeedUrl.slice(0, 12) + "••••••••" + configForm.calendarFeedUrl.slice(-8) : "••••••••••••••••") : "••••••••••••••••")}
-                        </span>
-                        <span style={{ fontSize: 10, color: "#10b981", display: "flex", alignItems: "center", gap: 3, fontWeight: 600 }}>
-                          <CheckIcon size={10} color="#10b981" strokeWidth={3} />
-                          <span>Active Calendar Feed</span>
-                        </span>
-                      </div>
-                    </div>
+                    <CalendarIcon size={16} color="currentColor" />
+                  </div>
+                  <div>
+                    <span style={{ fontWeight: 600, fontSize: 13, color: "var(--wa-text-primary)", display: "block" }}>
+                      Calendar & Availability Grounding
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--wa-text-secondary)" }}>
+                      Sync multiple read-only iCal feeds for sub-2ms free/busy scheduling
+                    </span>
+                  </div>
+                </div>
 
+                {!isAddingCalendar && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddingCalendar(true);
+                      setNewCalName("");
+                      setNewCalUrl("");
+                    }}
+                    style={{
+                      padding: "5px 10px",
+                      fontSize: 11,
+                      fontWeight: 600,
+                      color: "#00a884",
+                      background: "rgba(0, 168, 132, 0.1)",
+                      border: "1px solid rgba(0, 168, 132, 0.3)",
+                      borderRadius: 6,
+                      cursor: "pointer",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 4,
+                      whiteSpace: "nowrap",
+                      flexShrink: 0,
+                      transition: "all 0.15s ease",
+                    }}
+                    onMouseOver={(e) => {
+                      e.currentTarget.style.background = "rgba(0, 168, 132, 0.2)";
+                    }}
+                    onMouseOut={(e) => {
+                      e.currentTarget.style.background = "rgba(0, 168, 132, 0.1)";
+                    }}
+                  >
+                    <PlusIcon size={12} color="currentColor" />
+                    <span>Add Feed</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Add New Calendar Form */}
+              {isAddingCalendar && (
+                <div
+                  style={{
+                    padding: "10px 12px",
+                    borderRadius: 6,
+                    border: "1px solid rgba(0, 168, 132, 0.4)",
+                    backgroundColor: "rgba(0, 168, 132, 0.05)",
+                    display: "grid",
+                    gap: 8,
+                  }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 600, color: "var(--wa-text-primary)" }}>
+                    Add New Calendar Feed
+                  </span>
+                  <div style={{ display: "grid", gap: 6 }}>
+                    <input
+                      type="text"
+                      value={newCalName}
+                      onChange={(e) => setNewCalName(e.target.value)}
+                      placeholder="Feed Label (e.g. Work Google, Personal iCloud)"
+                      style={{
+                        width: "100%",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: "1px solid var(--wa-border-strong)",
+                        fontSize: 12,
+                        outline: "none",
+                        backgroundColor: "var(--wa-input-bg)",
+                        color: "var(--wa-text-primary)",
+                      }}
+                    />
+                    <input
+                      type="url"
+                      value={newCalUrl}
+                      onChange={(e) => setNewCalUrl(e.target.value)}
+                      placeholder="Private iCal Feed URL (https://.../basic.ics or webcal://...)"
+                      autoFocus
+                      style={{
+                        width: "100%",
+                        padding: "7px 10px",
+                        borderRadius: 6,
+                        border: "1px solid var(--wa-border-strong)",
+                        fontSize: 12,
+                        outline: "none",
+                        backgroundColor: "var(--wa-input-bg)",
+                        color: "var(--wa-text-primary)",
+                      }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", gap: 6, justifyContent: "flex-end" }}>
                     <button
                       type="button"
-                      onClick={() => setIsEditingCalendar(true)}
+                      onClick={() => {
+                        setIsAddingCalendar(false);
+                        setNewCalName("");
+                        setNewCalUrl("");
+                      }}
                       style={{
                         padding: "6px 12px",
-                        fontSize: 12,
-                        fontWeight: 600,
-                        color: "var(--wa-text-primary)",
-                        background: "var(--wa-card-bg)",
+                        fontSize: 11,
+                        fontWeight: 500,
+                        color: "var(--wa-text-secondary)",
+                        background: "transparent",
                         border: "1px solid var(--wa-border-strong)",
                         borderRadius: 6,
                         cursor: "pointer",
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 5,
-                        whiteSpace: "nowrap",
-                        flexShrink: 0,
-                        transition: "all 0.15s ease",
-                      }}
-                      onMouseOver={(e) => {
-                        e.currentTarget.style.borderColor = "#00a884";
-                        e.currentTarget.style.color = "#00a884";
-                      }}
-                      onMouseOut={(e) => {
-                        e.currentTarget.style.borderColor = "var(--wa-border-strong)";
-                        e.currentTarget.style.color = "var(--wa-text-primary)";
                       }}
                     >
-                      <EditIcon size={12} color="currentColor" />
-                      <span>Change</span>
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!newCalUrl.trim()}
+                      onClick={() => {
+                        if (!newCalUrl.trim()) return;
+                        const newFeed = {
+                          id: `cal_${Date.now()}`,
+                          name: newCalName.trim() || `Calendar ${currentCalendars.length + 1}`,
+                          url: newCalUrl.trim(),
+                          enabled: true,
+                        };
+                        const updated = [...currentCalendars, newFeed];
+                        setConfigForm((prev) => ({
+                          ...prev,
+                          calendars: updated,
+                          calendarFeedUrl: updated[0]?.url || "",
+                        }));
+                        setIsAddingCalendar(false);
+                        setNewCalName("");
+                        setNewCalUrl("");
+                      }}
+                      style={{
+                        padding: "6px 12px",
+                        fontSize: 11,
+                        fontWeight: 600,
+                        color: "#ffffff",
+                        background: newCalUrl.trim() ? "#00a884" : "var(--wa-border-strong)",
+                        border: "none",
+                        borderRadius: 6,
+                        cursor: newCalUrl.trim() ? "pointer" : "not-allowed",
+                      }}
+                    >
+                      Save Calendar
                     </button>
                   </div>
-                ) : (
-                  <div>
-                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                      <input
-                        type="url"
-                        value={configForm.calendarFeedUrl || ""}
-                        onChange={(e) =>
-                          setConfigForm((prev) => ({ ...prev, calendarFeedUrl: e.target.value }))
-                        }
-                        placeholder={calendarFeedUrlSet ? "Enter new iCal Feed URL" : "Enter private iCal Feed URL (e.g. https://.../basic.ics)"}
-                        autoFocus={(calendarFeedUrlSet || configForm.calendarFeedUrl) && isEditingCalendar}
-                        style={{
-                          flex: 1,
-                          width: "100%",
-                          padding: "8px 12px",
-                          borderRadius: 6,
-                          border: "1px solid var(--wa-border-strong)",
-                          fontSize: 13,
-                          outline: "none",
-                          backgroundColor: "var(--wa-input-bg)",
-                          color: "var(--wa-text-primary)",
-                        }}
-                      />
-                      {(calendarFeedUrlSet || configForm.calendarFeedUrl) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsEditingCalendar(false);
-                          }}
-                          style={{
-                            padding: "8px 12px",
-                            fontSize: 12,
-                            fontWeight: 500,
-                            color: "var(--wa-text-secondary)",
-                            background: "transparent",
-                            border: "1px solid var(--wa-border-strong)",
-                            borderRadius: 6,
-                            cursor: "pointer",
-                            whiteSpace: "nowrap",
-                            flexShrink: 0,
-                          }}
-                          onMouseOver={(e) => {
-                            e.currentTarget.style.color = "var(--wa-text-primary)";
-                            e.currentTarget.style.borderColor = "#00a884";
-                          }}
-                          onMouseOut={(e) => {
-                            e.currentTarget.style.color = "var(--wa-text-secondary)";
-                            e.currentTarget.style.borderColor = "var(--wa-border-strong)";
-                          }}
-                        >
-                          Cancel
-                        </button>
-                      )}
-                      {isEditingCalendar && (calendarFeedUrlSet || configForm.calendarFeedUrl) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfigForm((prev) => ({ ...prev, calendarFeedUrl: "" }));
-                            setIsEditingCalendar(false);
-                          }}
-                          title="Clear and disconnect calendar feed"
-                          style={{
-                            padding: "8px 12px",
-                            fontSize: 12,
-                            fontWeight: 500,
-                            color: "#ef4444",
-                            background: "rgba(239, 68, 68, 0.1)",
-                            border: "1px solid rgba(239, 68, 68, 0.3)",
-                            borderRadius: 6,
-                            cursor: "pointer",
-                            whiteSpace: "nowrap",
-                            flexShrink: 0,
-                          }}
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                    <span style={{ fontSize: 11, color: "var(--wa-text-secondary)", marginTop: 4, display: "block", lineHeight: 1.4 }}>
-                      Obtain from Google Calendar (Settings &gt; Secret address in iCal format), Apple Calendar (Share Calendar), or Outlook. Zero OAuth setup needed.
+                </div>
+              )}
+
+              {/* List of Configured Calendar Feeds */}
+              <div style={{ display: "grid", gap: 8, paddingTop: 4, borderTop: "1px solid var(--wa-border)" }}>
+                {currentCalendars.length === 0 && !isAddingCalendar && (
+                  <div
+                    style={{
+                      padding: "16px 12px",
+                      borderRadius: 6,
+                      border: "1px dashed var(--wa-border-strong)",
+                      backgroundColor: "var(--wa-input-bg)",
+                      textAlign: "center",
+                      display: "grid",
+                      gap: 4,
+                    }}
+                  >
+                    <span style={{ fontSize: 12, fontWeight: 500, color: "var(--wa-text-secondary)" }}>
+                      No calendar feeds configured yet
+                    </span>
+                    <span style={{ fontSize: 11, color: "var(--wa-text-secondary)" }}>
+                      Add your private Google, Apple, or Outlook ICS URLs to enable automatic scheduling conflict prevention.
                     </span>
                   </div>
                 )}
+
+                {currentCalendars.map((cal, idx) => {
+                  const isEditingThis = editingCalId === cal.id;
+                  const isCalActive = cal.enabled !== false;
+
+                  if (isEditingThis) {
+                    return (
+                      <div
+                        key={cal.id || idx}
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: 6,
+                          border: "1px solid var(--wa-border-strong)",
+                          backgroundColor: "var(--wa-input-bg)",
+                          display: "grid",
+                          gap: 6,
+                        }}
+                      >
+                        <input
+                          type="text"
+                          value={editCalName}
+                          onChange={(e) => setEditCalName(e.target.value)}
+                          placeholder="Calendar Name"
+                          style={{
+                            width: "100%",
+                            padding: "6px 10px",
+                            borderRadius: 6,
+                            border: "1px solid var(--wa-border-strong)",
+                            fontSize: 12,
+                            outline: "none",
+                            backgroundColor: "var(--wa-card-bg)",
+                            color: "var(--wa-text-primary)",
+                          }}
+                        />
+                        <input
+                          type="url"
+                          value={editCalUrl}
+                          onChange={(e) => setEditCalUrl(e.target.value)}
+                          placeholder="iCal Feed URL (https://.../basic.ics)"
+                          autoFocus
+                          style={{
+                            width: "100%",
+                            padding: "6px 10px",
+                            borderRadius: 6,
+                            border: "1px solid var(--wa-border-strong)",
+                            fontSize: 12,
+                            outline: "none",
+                            backgroundColor: "var(--wa-card-bg)",
+                            color: "var(--wa-text-primary)",
+                          }}
+                        />
+                        <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", marginTop: 2 }}>
+                          <button
+                            type="button"
+                            onClick={() => setEditingCalId(null)}
+                            style={{
+                              padding: "5px 10px",
+                              fontSize: 11,
+                              fontWeight: 500,
+                              color: "var(--wa-text-secondary)",
+                              background: "transparent",
+                              border: "1px solid var(--wa-border-strong)",
+                              borderRadius: 6,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const updated = currentCalendars.map((item) =>
+                                item.id === cal.id
+                                  ? {
+                                      ...item,
+                                      name: editCalName.trim() || item.name,
+                                      url: editCalUrl.trim() || item.url,
+                                    }
+                                  : item
+                              );
+                              setConfigForm((prev) => ({
+                                ...prev,
+                                calendars: updated,
+                                calendarFeedUrl: updated[0]?.url || "",
+                              }));
+                              setEditingCalId(null);
+                            }}
+                            style={{
+                              padding: "5px 10px",
+                              fontSize: 11,
+                              fontWeight: 600,
+                              color: "#ffffff",
+                              background: "#00a884",
+                              border: "none",
+                              borderRadius: 6,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Update
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={cal.id || idx}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: "8px 12px",
+                        borderRadius: 6,
+                        border: "1px solid var(--wa-border-strong)",
+                        backgroundColor: "var(--wa-input-bg)",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0, overflow: "hidden" }}>
+                        <div
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            width: 26,
+                            height: 26,
+                            borderRadius: 6,
+                            background: isCalActive ? "rgba(16, 185, 129, 0.15)" : "rgba(255, 255, 255, 0.05)",
+                            color: isCalActive ? "#10b981" : "var(--wa-text-secondary)",
+                            flexShrink: 0,
+                          }}
+                        >
+                          <CalendarIcon size={14} color="currentColor" />
+                        </div>
+                        <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                            <span style={{ fontSize: 13, fontWeight: 600, color: isCalActive ? "var(--wa-text-primary)" : "var(--wa-text-secondary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                              {cal.name || `Calendar ${idx + 1}`}
+                            </span>
+                          </div>
+                          <span
+                            style={{
+                              fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+                              fontSize: 11,
+                              color: "var(--wa-text-secondary)",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {cal.urlMasked || (cal.url ? (cal.url.length > 25 ? cal.url.slice(0, 10) + "••••••••" + cal.url.slice(-8) : "••••••••••••••••") : "••••••••••••••••")}
+                          </span>
+                          <span style={{ fontSize: 10, color: isCalActive ? "#10b981" : "var(--wa-text-secondary)", display: "flex", alignItems: "center", gap: 3, fontWeight: 600 }}>
+                            {isCalActive ? (
+                              <>
+                                <CheckIcon size={10} color="#10b981" strokeWidth={3} />
+                                <span>Active Feed</span>
+                              </>
+                            ) : (
+                              <span>Disabled</span>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+                        {/* Toggle Active */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = currentCalendars.map((item) =>
+                              item.id === cal.id ? { ...item, enabled: !isCalActive } : item
+                            );
+                            setConfigForm((prev) => ({
+                              ...prev,
+                              calendars: updated,
+                              calendarFeedUrl: updated[0]?.url || "",
+                            }));
+                          }}
+                          style={{
+                            width: 32,
+                            height: 18,
+                            borderRadius: 10,
+                            background: isCalActive ? "#00a884" : "var(--wa-border-strong)",
+                            border: "none",
+                            cursor: "pointer",
+                            position: "relative",
+                            transition: "background 0.2s ease",
+                            padding: 2,
+                            flexShrink: 0,
+                          }}
+                          title={isCalActive ? "Disable Calendar Feed" : "Enable Calendar Feed"}
+                        >
+                          <div
+                            style={{
+                              width: 14,
+                              height: 14,
+                              borderRadius: "50%",
+                              background: "#ffffff",
+                              transform: isCalActive ? "translateX(14px)" : "translateX(0px)",
+                              transition: "transform 0.2s ease",
+                              boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                            }}
+                          />
+                        </button>
+
+                        {/* Edit Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCalId(cal.id);
+                            setEditCalName(cal.name || `Calendar ${idx + 1}`);
+                            setEditCalUrl(cal.url || "");
+                          }}
+                          style={{
+                            padding: "5px 8px",
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: "var(--wa-text-primary)",
+                            background: "var(--wa-card-bg)",
+                            border: "1px solid var(--wa-border-strong)",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                          title="Change calendar feed URL or name"
+                        >
+                          <EditIcon size={11} color="currentColor" />
+                          <span>Edit</span>
+                        </button>
+
+                        {/* Delete Button */}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = currentCalendars.filter((item) => item.id !== cal.id);
+                            setConfigForm((prev) => ({
+                              ...prev,
+                              calendars: updated,
+                              calendarFeedUrl: updated[0]?.url || "",
+                            }));
+                          }}
+                          style={{
+                            padding: "5px 8px",
+                            fontSize: 11,
+                            fontWeight: 500,
+                            color: "#ef4444",
+                            background: "rgba(239, 68, 68, 0.08)",
+                            border: "1px solid rgba(239, 68, 68, 0.25)",
+                            borderRadius: 6,
+                            cursor: "pointer",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 3,
+                          }}
+                          title="Remove this calendar feed"
+                        >
+                          <TrashIcon size={11} color="#ef4444" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
 
                 {/* Timezone Selector */}
                 <div style={{ marginTop: 8 }}>

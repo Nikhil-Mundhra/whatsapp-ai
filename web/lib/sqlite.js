@@ -142,6 +142,7 @@ function _mapChatRow(r, contactNames) {
     lastMessage: r.last_message || "",
     lastMessageTime: r.message_timestamp || r.last_message_time || null,
     lastIsFromMe: Boolean(r.last_is_from_me),
+    lastMessageStatus: r.last_status || (r.last_is_from_me ? "sent" : "delivered"),
     isGroup: jid.endsWith("@g.us"),
   };
 }
@@ -162,6 +163,7 @@ function _mapMessageRow(r, contactNames) {
     filename: r.filename || "",
     url: r.url || "",
     isAi: r.origin === "ai" || r.origin === "takeover",
+    status: r.status || (r.is_from_me ? "sent" : "delivered"),
   };
 }
 
@@ -175,6 +177,10 @@ export function getLocalChats(limit = 50) {
     const { lidToPn } = getLidMap();
     const msgDb = new DatabaseSync(messagesDbPath, { readOnly: true });
 
+    const cols = new Set(msgDb.prepare("PRAGMA table_info(messages)").all().map((c) => c.name));
+    const statusSelect = cols.has("status") ? "m1.status" : "NULL as status";
+    const statusCol = cols.has("status") ? "m.status as last_status" : "NULL as last_status";
+
     // Query chats joined with latest message
     const chatsQuery = `
       SELECT 
@@ -184,10 +190,11 @@ export function getLocalChats(limit = 50) {
         m.content as last_message,
         m.sender as last_sender,
         m.is_from_me as last_is_from_me,
-        m.timestamp as message_timestamp
+        m.timestamp as message_timestamp,
+        ${statusCol}
       FROM chats c
       LEFT JOIN (
-        SELECT m1.chat_jid, m1.content, m1.sender, m1.is_from_me, m1.timestamp
+        SELECT m1.chat_jid, m1.content, m1.sender, m1.is_from_me, m1.timestamp, ${statusSelect}
         FROM messages m1
         INNER JOIN (
           SELECT chat_jid, MAX(timestamp) as max_time
@@ -269,6 +276,7 @@ export function getLocalMessages(chatJid = "", limit = 100) {
     const cols = new Set(msgDb.prepare("PRAGMA table_info(messages)").all().map((c) => c.name));
     const fnCol = cols.has("filename") ? "filename" : "'' AS filename";
     const urlCol = cols.has("url") ? "url" : "'' AS url";
+    const statusCol = cols.has("status") ? "status" : "NULL AS status";
 
     let rows = [];
     if (chatJid) {
@@ -303,7 +311,7 @@ export function getLocalMessages(chatJid = "", limit = 100) {
       const jidList = Array.from(associatedJids);
       const placeholders = jidList.map(() => "?").join(",");
       const query = `
-        SELECT id, chat_jid, sender, content, timestamp, is_from_me, media_type, ${fnCol}, ${urlCol}, origin
+        SELECT id, chat_jid, sender, content, timestamp, is_from_me, media_type, ${fnCol}, ${urlCol}, origin, ${statusCol}
         FROM messages
         WHERE (chat_jid IN (${placeholders}) OR (is_from_me = 0 AND sender IN (${placeholders})) OR chat_jid LIKE ?)
         ORDER BY timestamp ASC
@@ -312,7 +320,7 @@ export function getLocalMessages(chatJid = "", limit = 100) {
       rows = msgDb.prepare(query).all(...jidList, ...jidList, `%${clean}%`, limit);
     } else {
       const query = `
-        SELECT id, chat_jid, sender, content, timestamp, is_from_me, media_type, ${fnCol}, ${urlCol}, origin
+        SELECT id, chat_jid, sender, content, timestamp, is_from_me, media_type, ${fnCol}, ${urlCol}, origin, ${statusCol}
         FROM messages
         WHERE chat_jid != 'status@broadcast'
         ORDER BY timestamp DESC

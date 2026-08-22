@@ -4,7 +4,7 @@ import React, { useState } from "react";
 import {
   RobotIcon,
   ArchiveBoxIcon,
-  DoubleCheckIcon,
+  MessageStatusIcon,
   UsersIcon,
 } from "../Icons/WhatsAppIcons";
 import { Avatar } from "../Avatar/Avatar";
@@ -354,7 +354,7 @@ export function ContactList({
                       gap: 4,
                     }}
                   >
-                    {item.lastIsFromMe && <DoubleCheckIcon size={14} isRead={true} />}
+                    {item.lastIsFromMe && <MessageStatusIcon status={item.lastMessageStatus || "sent"} size={14} />}
                     <span>{stripWhatsAppFormatting(item.lastMessage) || (item.isAllowed ? "AI Whitelisted" : "")}</span>
                   </span>
 
