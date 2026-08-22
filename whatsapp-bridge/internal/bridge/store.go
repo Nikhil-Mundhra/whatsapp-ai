@@ -14,12 +14,14 @@ import (
 
 // Message represents a chat message for our client
 type Message struct {
+	Id        string
 	Time      time.Time
 	Sender    string
 	Content   string
 	IsFromMe  bool
 	MediaType string
 	Filename  string
+	Status    string
 }
 
 // Database handler for storing message history
@@ -56,24 +58,25 @@ func NewMessageStore(dbPath string) (*MessageStore, error) {
 			replied_to TEXT,
 			timestamp TIMESTAMP,
 			is_from_me BOOLEAN,
-		media_type TEXT,
-		filename TEXT,
-		url TEXT,
-		media_key BLOB,
-		file_sha256 BLOB,
-		file_enc_sha256 BLOB,
-		file_length INTEGER,
-		origin TEXT,
-		PRIMARY KEY (id, chat_jid),
-		FOREIGN KEY (chat_jid) REFERENCES chats(jid)
-	);
+			media_type TEXT,
+			filename TEXT,
+			url TEXT,
+			media_key BLOB,
+			file_sha256 BLOB,
+			file_enc_sha256 BLOB,
+			file_length INTEGER,
+			origin TEXT,
+			status TEXT DEFAULT 'sent',
+			PRIMARY KEY (id, chat_jid),
+			FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
+		);
 	`)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to create tables: %v", err)
 	}
 
-	// Migrate older databases that lack the replied_to column
+	// Migrate older databases that lack columns or indexes
 	if err := migrateSchema(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("failed to migrate schema: %v", err)
@@ -82,7 +85,7 @@ func NewMessageStore(dbPath string) (*MessageStore, error) {
 	return &MessageStore{db: db}, nil
 }
 
-// migrateSchema adds columns that may be missing from older databases.
+// migrateSchema adds columns and indexes that may be missing from older databases.
 func migrateSchema(db *sql.DB) error {
 	_, err := db.Exec("ALTER TABLE messages ADD COLUMN replied_to TEXT")
 	if err != nil {
@@ -98,6 +101,14 @@ func migrateSchema(db *sql.DB) error {
 			return err
 		}
 	}
+	_, err = db.Exec("ALTER TABLE messages ADD COLUMN status TEXT DEFAULT 'sent'")
+	if err != nil {
+		// Ignore "duplicate column name" — column already exists.
+		if !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	_, _ = db.Exec("CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_jid, timestamp DESC)")
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS poll_votes (
 		poll_msg_id TEXT,
 		voter_jid TEXT,
@@ -129,7 +140,8 @@ func migrateSchema(db *sql.DB) error {
 		snippet TEXT,
 		embedding BLOB,
 		timestamp TIMESTAMP,
-		token_count INTEGER
+		token_count INTEGER,
+		FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 	)`)
 	if err != nil {
 		return err
@@ -166,7 +178,8 @@ func migrateSchema(db *sql.DB) error {
 		created_at TIMESTAMP NOT NULL,
 		expires_at TIMESTAMP NOT NULL,
 		executed_at TIMESTAMP,
-		error_message TEXT
+		error_message TEXT,
+		FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 	)`)
 	if err != nil {
 		return err
@@ -183,7 +196,8 @@ func migrateSchema(db *sql.DB) error {
 		output_payload TEXT NOT NULL,
 		execution_duration_ms INTEGER NOT NULL,
 		status TEXT NOT NULL,
-		created_at TIMESTAMP NOT NULL
+		created_at TIMESTAMP NOT NULL,
+		FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 	)`)
 	if err != nil {
 		return err
@@ -215,13 +229,60 @@ func (store *MessageStore) StoreMessage(id, chatJID, sender, content, repliedTo 
 		return nil
 	}
 
+	initialStatus := "delivered"
+	if isFromMe {
+		initialStatus = "sent"
+	}
+
 	_, err := store.db.Exec(
 		`INSERT OR REPLACE INTO messages 
-		(id, chat_jid, sender, content, replied_to, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length, origin) 
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(id, chat_jid, sender, content, replied_to, timestamp, is_from_me, media_type, filename, url, media_key, file_sha256, file_enc_sha256, file_length, origin, status) 
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE((SELECT status FROM messages WHERE id = ? AND chat_jid = ?), ?))`,
 		id, chatJID, sender, content, repliedTo, timestamp, isFromMe, mediaType, filename, url, mediaKey, fileSHA256, fileEncSHA256, fileLength, origin,
+		id, chatJID, initialStatus,
 	)
 	return err
+}
+
+func shouldUpdateStatus(current, next string) bool {
+	if current == next {
+		return false
+	}
+	rank := map[string]int{
+		"":          0,
+		"pending":   1,
+		"sent":      2,
+		"delivered": 3,
+		"read":      4,
+	}
+	return rank[next] > rank[current]
+}
+
+// UpdateMessageStatus updates status for a list of message IDs in a chat.
+// Status progression follows: pending -> sent -> delivered -> read.
+func (store *MessageStore) UpdateMessageStatus(ids []string, chatJID string, newStatus string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+
+	cleanStatus := strings.ToLower(strings.TrimSpace(newStatus))
+	if cleanStatus == "" {
+		return nil
+	}
+
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		var currentStatus string
+		err := store.db.QueryRow("SELECT coalesce(status, '') FROM messages WHERE id = ?", id).Scan(&currentStatus)
+		if err == nil {
+			if shouldUpdateStatus(currentStatus, cleanStatus) {
+				_, _ = store.db.Exec("UPDATE messages SET status = ? WHERE id = ?", cleanStatus, id)
+			}
+		}
+	}
+	return nil
 }
 
 // StorePollVote records a poll vote so the controller can read the owner's answer.
@@ -240,7 +301,7 @@ func (store *MessageStore) StorePollVote(pollMsgID, voterJID, question, selected
 // Get messages from a chat
 func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, error) {
 	rows, err := store.db.Query(
-		"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT ?",
+		"SELECT coalesce(id, ''), sender, content, timestamp, is_from_me, media_type, filename, coalesce(status, case when is_from_me = 1 then 'sent' else 'delivered' end) FROM messages WHERE chat_jid = ? ORDER BY timestamp DESC LIMIT ?",
 		chatJID, limit,
 	)
 	if err != nil {
@@ -252,7 +313,7 @@ func (store *MessageStore) GetMessages(chatJID string, limit int) ([]Message, er
 	for rows.Next() {
 		var msg Message
 		var timestamp time.Time
-		err := rows.Scan(&msg.Sender, &msg.Content, &timestamp, &msg.IsFromMe, &msg.MediaType, &msg.Filename)
+		err := rows.Scan(&msg.Id, &msg.Sender, &msg.Content, &timestamp, &msg.IsFromMe, &msg.MediaType, &msg.Filename, &msg.Status)
 		if err != nil {
 			return nil, err
 		}
@@ -283,7 +344,7 @@ func (store *MessageStore) GetMessagesFlexible(chatJID string, altJIDs []string,
 	if cleanUser != "" && len(cleanUser) >= 5 {
 		pattern := "%" + cleanUser + "%"
 		rows, err := store.db.Query(
-			"SELECT sender, content, timestamp, is_from_me, media_type, filename FROM messages WHERE chat_jid LIKE ? OR sender LIKE ? ORDER BY timestamp DESC LIMIT ?",
+			"SELECT coalesce(id, ''), sender, content, timestamp, is_from_me, media_type, filename, coalesce(status, case when is_from_me = 1 then 'sent' else 'delivered' end) FROM messages WHERE chat_jid LIKE ? OR sender LIKE ? ORDER BY timestamp DESC LIMIT ?",
 			pattern, pattern, limit,
 		)
 		if err == nil {
@@ -292,7 +353,7 @@ func (store *MessageStore) GetMessagesFlexible(chatJID string, altJIDs []string,
 			for rows.Next() {
 				var msg Message
 				var timestamp time.Time
-				if scanErr := rows.Scan(&msg.Sender, &msg.Content, &timestamp, &msg.IsFromMe, &msg.MediaType, &msg.Filename); scanErr == nil {
+				if scanErr := rows.Scan(&msg.Id, &msg.Sender, &msg.Content, &timestamp, &msg.IsFromMe, &msg.MediaType, &msg.Filename, &msg.Status); scanErr == nil {
 					msg.Time = timestamp
 					fallbackMsgs = append(fallbackMsgs, msg)
 				}
@@ -330,16 +391,34 @@ func (store *MessageStore) GetChats() (map[string]time.Time, error) {
 
 // GetRecentMessages retrieves the most recent messages across all chats
 func (store *MessageStore) GetRecentMessages(limit int) ([]map[string]interface{}, error) {
+	return store.GetRecentMessagesForChat("", limit)
+}
+
+// GetRecentMessagesForChat retrieves the most recent messages, optionally filtered by chatJID
+func (store *MessageStore) GetRecentMessagesForChat(chatJID string, limit int) ([]map[string]interface{}, error) {
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := store.db.Query(`
-		SELECT m.chat_jid, coalesce(c.name, m.sender), m.sender, m.content, m.timestamp, m.is_from_me, m.media_type, coalesce(m.filename, ''), coalesce(m.url, '')
-		FROM messages m
-		LEFT JOIN chats c ON m.chat_jid = c.jid
-		ORDER BY m.timestamp DESC
-		LIMIT ?
-	`, limit)
+	var rows *sql.Rows
+	var err error
+	if chatJID != "" {
+		rows, err = store.db.Query(`
+			SELECT coalesce(m.id, ''), m.chat_jid, coalesce(c.name, m.sender), m.sender, m.content, m.timestamp, m.is_from_me, coalesce(m.media_type, ''), coalesce(m.filename, ''), coalesce(m.url, ''), coalesce(m.origin, ''), coalesce(m.status, case when m.is_from_me = 1 then 'sent' else 'delivered' end)
+			FROM messages m
+			LEFT JOIN chats c ON m.chat_jid = c.jid
+			WHERE m.chat_jid = ? OR m.sender = ?
+			ORDER BY m.timestamp DESC
+			LIMIT ?
+		`, chatJID, chatJID, limit)
+	} else {
+		rows, err = store.db.Query(`
+			SELECT coalesce(m.id, ''), m.chat_jid, coalesce(c.name, m.sender), m.sender, m.content, m.timestamp, m.is_from_me, coalesce(m.media_type, ''), coalesce(m.filename, ''), coalesce(m.url, ''), coalesce(m.origin, ''), coalesce(m.status, case when m.is_from_me = 1 then 'sent' else 'delivered' end)
+			FROM messages m
+			LEFT JOIN chats c ON m.chat_jid = c.jid
+			ORDER BY m.timestamp DESC
+			LIMIT ?
+		`, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -347,14 +426,16 @@ func (store *MessageStore) GetRecentMessages(limit int) ([]map[string]interface{
 
 	var result []map[string]interface{}
 	for rows.Next() {
-		var chatJID, name, sender, content, mediaType, filename, url string
+		var id, chatJIDVal, name, sender, content, mediaType, filename, url, origin, status string
 		var timestamp time.Time
 		var isFromMe bool
-		if err := rows.Scan(&chatJID, &name, &sender, &content, &timestamp, &isFromMe, &mediaType, &filename, &url); err != nil {
+		if err := rows.Scan(&id, &chatJIDVal, &name, &sender, &content, &timestamp, &isFromMe, &mediaType, &filename, &url, &origin, &status); err != nil {
 			continue
 		}
+		isAi := origin == "ai" || origin == "takeover"
 		result = append(result, map[string]interface{}{
-			"chatJid":    chatJID,
+			"id":         id,
+			"chatJid":    chatJIDVal,
 			"senderName": name,
 			"sender":     sender,
 			"content":    content,
@@ -363,6 +444,9 @@ func (store *MessageStore) GetRecentMessages(limit int) ([]map[string]interface{
 			"mediaType":  mediaType,
 			"filename":   filename,
 			"url":        url,
+			"origin":     origin,
+			"isAi":       isAi,
+			"status":     status,
 		})
 	}
 	return result, nil
@@ -598,6 +682,24 @@ type CalendarEvent struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
+func parseDBTime(raw interface{}) time.Time {
+	switch v := raw.(type) {
+	case time.Time:
+		return v.UTC()
+	case string:
+		if t, err := time.Parse("2006-01-02 15:04:05", v); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			return t.UTC()
+		}
+		if t, err := time.Parse("2006-01-02T15:04:05", v); err == nil {
+			return t.UTC()
+		}
+	}
+	return time.Time{}
+}
+
 // SaveCalendarEvents bulk upserts calendar events for a tenant.
 func (store *MessageStore) SaveCalendarEvents(tenantHash, calendarID string, events []CalendarEvent) error {
 	if len(events) == 0 {
@@ -630,9 +732,16 @@ func (store *MessageStore) SaveCalendarEvents(tenantHash, calendarID string, eve
 		if status == "" {
 			status = "confirmed"
 		}
+		scopedID := ev.ID
+		if !strings.HasPrefix(scopedID, calendarID+":") {
+			scopedID = fmt.Sprintf("%s:%s", calendarID, ev.ID)
+		}
+		startStr := ev.StartUTC.UTC().Format(time.RFC3339)
+		endStr := ev.EndUTC.UTC().Format(time.RFC3339)
+		updatedStr := now.UTC().Format(time.RFC3339)
 		_, err := stmt.Exec(
-			ev.ID, tenantHash, calendarID, ev.Summary, ev.Description, ev.Location,
-			ev.StartUTC, ev.EndUTC, isAllDayInt, status, now,
+			scopedID, tenantHash, calendarID, ev.Summary, ev.Description, ev.Location,
+			startStr, endStr, isAllDayInt, status, updatedStr,
 		)
 		if err != nil {
 			return err
@@ -647,9 +756,14 @@ func (store *MessageStore) ClearCalendarEvents(tenantHash, calendarID string) er
 	return err
 }
 
-// GetCalendarEventsInRange returns confirmed events that overlap with [startUTC, endUTC].
+// GetCalendarEventsInRange returns confirmed events that overlap with [startUTC, endUTC] across all calendars.
 func (store *MessageStore) GetCalendarEventsInRange(tenantHash string, startUTC, endUTC time.Time) ([]CalendarEvent, error) {
-	rows, err := store.db.Query(`
+	return store.GetCalendarEventsForCalendarsInRange(tenantHash, nil, startUTC, endUTC)
+}
+
+// GetCalendarEventsForCalendarsInRange returns confirmed events that overlap with [startUTC, endUTC] filtered by calendar IDs.
+func (store *MessageStore) GetCalendarEventsForCalendarsInRange(tenantHash string, calendarIDs []string, startUTC, endUTC time.Time) ([]CalendarEvent, error) {
+	query := `
 		SELECT id, tenant_hash, calendar_id, summary, description, location,
 		       start_utc, end_utc, is_all_day, status, updated_at
 		FROM calendar_events
@@ -657,8 +771,24 @@ func (store *MessageStore) GetCalendarEventsInRange(tenantHash string, startUTC,
 		  AND status != 'cancelled'
 		  AND start_utc < ?
 		  AND end_utc > ?
-		ORDER BY start_utc ASC
-	`, tenantHash, endUTC, startUTC)
+	`
+	args := []interface{}{
+		tenantHash,
+		endUTC.UTC().Format(time.RFC3339),
+		startUTC.UTC().Format(time.RFC3339),
+	}
+
+	if len(calendarIDs) > 0 {
+		placeholders := make([]string, len(calendarIDs))
+		for i, id := range calendarIDs {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		query += fmt.Sprintf(" AND calendar_id IN (%s)", strings.Join(placeholders, ","))
+	}
+	query += " ORDER BY start_utc ASC"
+
+	rows, err := store.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -667,14 +797,16 @@ func (store *MessageStore) GetCalendarEventsInRange(tenantHash string, startUTC,
 	var events []CalendarEvent
 	for rows.Next() {
 		var ev CalendarEvent
-		var isAllDayInt int
+		var rawStart, rawEnd, rawUpdated interface{}
 		if err := rows.Scan(
 			&ev.ID, &ev.TenantHash, &ev.CalendarID, &ev.Summary, &ev.Description, &ev.Location,
-			&ev.StartUTC, &ev.EndUTC, &isAllDayInt, &ev.Status, &ev.UpdatedAt,
+			&rawStart, &rawEnd, &ev.IsAllDay, &ev.Status, &rawUpdated,
 		); err != nil {
 			continue
 		}
-		ev.IsAllDay = isAllDayInt == 1
+		ev.StartUTC = parseDBTime(rawStart)
+		ev.EndUTC = parseDBTime(rawEnd)
+		ev.UpdatedAt = parseDBTime(rawUpdated)
 		events = append(events, ev)
 	}
 	return events, nil
@@ -858,5 +990,33 @@ func (store *MessageStore) LogToolExecution(exec *ToolExecution) error {
 		exec.OutputPayload, exec.ExecutionDurationMs, exec.Status, exec.CreatedAt)
 	return err
 }
+
+// PerformHousekeeping runs background database maintenance:
+// 1. Passive WAL checkpoint (non-blocking)
+// 2. Mark timed-out pending actions as expired
+// 3. Retention sweep: purges historical pending actions older than 7 days
+func (store *MessageStore) PerformHousekeeping() error {
+	if store == nil || store.db == nil {
+		return nil
+	}
+	// 1. Passive WAL checkpoint
+	_, _ = store.db.Exec("PRAGMA wal_checkpoint(PASSIVE)")
+
+	// 2. Mark timed-out pending actions as expired
+	_, _ = store.db.Exec(`
+		UPDATE pending_actions 
+		SET status = 'expired' 
+		WHERE status = 'pending' AND expires_at < CURRENT_TIMESTAMP
+	`)
+
+	// 3. Purge historical pending actions older than 7 days
+	_, _ = store.db.Exec(`
+		DELETE FROM pending_actions 
+		WHERE status IN ('expired', 'executed', 'failed') 
+		  AND created_at < datetime('now', '-7 days')
+	`)
+	return nil
+}
+
 
 
