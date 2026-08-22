@@ -70,9 +70,10 @@ GRANT_DURATIONS = {"5 minutes": timedelta(minutes=5), "2 hours": timedelta(hours
 
 STATE_DEFAULTS = {
     "last_rowids": {},
-    "mode": "idle",  # idle | polling | granted
+    "chats": {},
+    "mode": "idle",
     "poll_id": None,
-    "grant_kind": None,  # count | duration
+    "grant_kind": None,
     "grant_remaining": 0,
     "grant_expires_at": None,
 }
@@ -82,10 +83,35 @@ def load_state() -> dict:
     if os.path.exists(STATE_PATH):
         try:
             with open(STATE_PATH) as f:
-                return json.load(f)
+                data = json.load(f)
+                if "chats" not in data:
+                    data["chats"] = {}
+                return data
         except Exception:
             pass
-    return dict(STATE_DEFAULTS)
+    return {
+        "last_rowids": {},
+        "chats": {},
+        "mode": "idle",
+        "poll_id": None,
+        "grant_kind": None,
+        "grant_remaining": 0,
+        "grant_expires_at": None,
+    }
+
+
+def get_chat_state(state: dict, chat_key: str) -> dict:
+    if "chats" not in state:
+        state["chats"] = {}
+    if chat_key not in state["chats"]:
+        state["chats"][chat_key] = {
+            "mode": "idle",
+            "poll_id": None,
+            "grant_kind": None,
+            "grant_remaining": 0,
+            "grant_expires_at": None,
+        }
+    return state["chats"][chat_key]
 
 
 def save_state(state: dict) -> None:
@@ -164,25 +190,25 @@ def contact_has_floor(recipient: str) -> bool:
     return count_recent_me(history, window=1) == 0
 
 
-def is_grant_active(state: dict, now: datetime) -> bool:
-    if state["mode"] != "granted":
+def is_grant_active(chat_state: dict, now: datetime) -> bool:
+    if chat_state.get("mode") != "granted":
         return False
-    if state["grant_kind"] == "duration":
-        expires = state.get("grant_expires_at")
+    if chat_state.get("grant_kind") == "duration":
+        expires = chat_state.get("grant_expires_at")
         if expires and now < datetime.fromisoformat(expires):
             return True
         return False
-    if state["grant_kind"] == "count":
-        return state.get("grant_remaining", 0) > 0
+    if chat_state.get("grant_kind") == "count":
+        return chat_state.get("grant_remaining", 0) > 0
     return False
 
 
-def expire_grant(state: dict) -> None:
-    state["mode"] = "idle"
-    state["poll_id"] = None
-    state["grant_kind"] = None
-    state["grant_remaining"] = 0
-    state["grant_expires_at"] = None
+def expire_grant(chat_state: dict) -> None:
+    chat_state["mode"] = "idle"
+    chat_state["poll_id"] = None
+    chat_state["grant_kind"] = None
+    chat_state["grant_remaining"] = 0
+    chat_state["grant_expires_at"] = None
 
 
 def notify_owner_manual_text(contact_display: str) -> None:
@@ -191,7 +217,7 @@ def notify_owner_manual_text(contact_display: str) -> None:
     print(f"[owner] {text} -> {ok} {status}")
 
 
-def send_take_over_poll(contact_display: str, state: dict) -> None:
+def send_take_over_poll(contact_display: str, chat_state: dict) -> None:
     ok, status, poll_id = send_poll(
         OWNER_PHONE,
         f"{contact_display} texted you. Take over?",
@@ -200,53 +226,53 @@ def send_take_over_poll(contact_display: str, state: dict) -> None:
     )
     print(f"[poll] {ok} {status} id={poll_id}")
     if ok and poll_id:
-        state["mode"] = "polling"
-        state["poll_id"] = poll_id
+        chat_state["mode"] = "polling"
+        chat_state["poll_id"] = poll_id
 
 
-def handle_vote(state: dict, contact_display: str, recipient: str, model: str, now: datetime) -> None:
-    vote = get_poll_vote(state["poll_id"]) if state["poll_id"] else None
+def handle_vote(chat_state: dict, contact_display: str, recipient: str, model: str, now: datetime) -> None:
+    vote = get_poll_vote(chat_state["poll_id"]) if chat_state.get("poll_id") else None
     if not vote:
         return
-    print(f"[poll] vote: {vote!r}")
+    print(f"[poll] vote for {contact_display}: {vote!r}")
     granted = False
     norm_vote = (vote or "").strip().lower()
     if "5 min" in norm_vote:
-        state["mode"] = "granted"
-        state["grant_kind"] = "duration"
-        state["grant_expires_at"] = (now + timedelta(minutes=5)).isoformat()
-        state["poll_id"] = None
+        chat_state["mode"] = "granted"
+        chat_state["grant_kind"] = "duration"
+        chat_state["grant_expires_at"] = (now + timedelta(minutes=5)).isoformat()
+        chat_state["poll_id"] = None
         granted = True
-        print(f"[grant] 5 minutes until {state['grant_expires_at']}")
+        print(f"[grant] 5 minutes for {contact_display} until {chat_state['grant_expires_at']}")
     elif "2 hour" in norm_vote or "2 hr" in norm_vote:
-        state["mode"] = "granted"
-        state["grant_kind"] = "duration"
-        state["grant_expires_at"] = (now + timedelta(hours=2)).isoformat()
-        state["poll_id"] = None
+        chat_state["mode"] = "granted"
+        chat_state["grant_kind"] = "duration"
+        chat_state["grant_expires_at"] = (now + timedelta(hours=2)).isoformat()
+        chat_state["poll_id"] = None
         granted = True
-        print(f"[grant] 2 hours until {state['grant_expires_at']}")
+        print(f"[grant] 2 hours for {contact_display} until {chat_state['grant_expires_at']}")
     elif "1 text" in norm_vote or "1" in norm_vote or "send 1 text" in norm_vote:
-        state["mode"] = "granted"
-        state["grant_kind"] = "count"
-        state["grant_remaining"] = 1
-        state["poll_id"] = None
+        chat_state["mode"] = "granted"
+        chat_state["grant_kind"] = "count"
+        chat_state["grant_remaining"] = 1
+        chat_state["poll_id"] = None
         granted = True
-        print("[grant] 1 text remaining")
+        print(f"[grant] 1 text remaining for {contact_display}")
     elif "deny" in norm_vote:
-        expire_grant(state)
-        print("[deny] no grant")
+        expire_grant(chat_state)
+        print(f"[deny] no grant for {contact_display}")
     if granted:
         if contact_has_floor(recipient):
-            print("[incoming] answering pending message -> AI reply")
+            print(f"[incoming] answering pending message from {contact_display} -> AI reply")
             reply, _ = send_reply(recipient, model)
-            if state["grant_kind"] == "count":
-                state["grant_remaining"] -= 1
-                if state["grant_remaining"] <= 0:
-                    print("[grant] 1 text used -> idle")
-                    expire_grant(state)
-            print(f"[reply] {reply!r}")
+            if chat_state["grant_kind"] == "count":
+                chat_state["grant_remaining"] -= 1
+                if chat_state["grant_remaining"] <= 0:
+                    print(f"[grant] 1 text used for {contact_display} -> idle")
+                    expire_grant(chat_state)
+            print(f"[reply to {contact_display}] {reply!r}")
         else:
-            print("[guard] we already have the floor — not replying")
+            print(f"[guard] we already have the floor with {contact_display} — not replying")
 
 
 def main() -> None:
@@ -283,49 +309,50 @@ def main() -> None:
                 if not jid:
                     continue
                 display = chat_name(recipient)
+                c_state = get_chat_state(state, recipient)
                 last_rowid = state.get("last_rowids", {}).get(jid, 0)
                 msgs = new_messages(jid, last_rowid)
                 for msg in msgs:
                     state.setdefault("last_rowids", {})[jid] = msg["rowid"]
                     if msg["origin"] == "phone":
                         print(f"[owner-manual] {msg['content']!r}")
-                        if state["mode"] in ("polling", "granted"):
-                            expire_grant(state)
+                        if c_state["mode"] in ("polling", "granted"):
+                            expire_grant(c_state)
                             notify_owner_manual_text(display)
                             save_state(state)
                         continue
                     if msg["origin"] != "remote":
                         continue
 
-                    if state["mode"] == "idle":
-                        send_take_over_poll(display, state)
+                    if c_state["mode"] == "idle":
+                        send_take_over_poll(display, c_state)
                         save_state(state)
-                    elif state["mode"] == "polling":
-                        print("[polling] waiting for owner vote...")
-                    elif state["mode"] == "granted" and is_grant_active(state, now):
+                    elif c_state["mode"] == "polling":
+                        print(f"[polling] waiting for owner vote on {display}...")
+                    elif c_state["mode"] == "granted" and is_grant_active(c_state, now):
                         if not contact_has_floor(recipient):
-                            print("[guard] we already have the floor — waiting for their reply")
+                            print(f"[guard] we already have the floor with {display} — waiting for their reply")
                             break
-                        print(f"[incoming] {msg['content']!r} -> AI reply")
+                        print(f"[incoming] {msg['content']!r} -> AI reply to {display}")
                         reply, _ = send_reply(recipient, args.model)
-                        if state["grant_kind"] == "count":
-                            state["grant_remaining"] -= 1
-                        print(f"[reply] {reply!r}")
-                        if not is_grant_active(state, now):
-                            print("[grant] exhausted -> idle")
-                            expire_grant(state)
+                        if c_state["grant_kind"] == "count":
+                            c_state["grant_remaining"] -= 1
+                        print(f"[reply to {display}] {reply!r}")
+                        if not is_grant_active(c_state, now):
+                            print(f"[grant] exhausted for {display} -> idle")
+                            expire_grant(c_state)
                         save_state(state)
                         break
                     else:
-                        if state["mode"] == "granted":
-                            print("[grant] expired -> idle")
-                            expire_grant(state)
+                        if c_state["mode"] == "granted":
+                            print(f"[grant] expired for {display} -> idle")
+                            expire_grant(c_state)
                             save_state(state)
-                        send_take_over_poll(display, state)
+                        send_take_over_poll(display, c_state)
                         save_state(state)
 
-                if state["mode"] == "polling":
-                    handle_vote(state, display, recipient, args.model, now)
+                if c_state["mode"] == "polling":
+                    handle_vote(c_state, display, recipient, args.model, now)
                     save_state(state)
 
             save_state(state)
