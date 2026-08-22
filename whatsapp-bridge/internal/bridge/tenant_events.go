@@ -580,6 +580,28 @@ func (t *Tenant) handleEvent(evt interface{}) {
 				}
 			}
 		}
+	case *events.Receipt:
+		var status string
+		switch v.Type {
+		case types.ReceiptTypeRead, types.ReceiptTypeReadSelf, types.ReceiptTypePlayed, types.ReceiptTypePlayedSelf:
+			status = "read"
+		case types.ReceiptTypeDelivered:
+			status = "delivered"
+		case types.ReceiptTypeSender:
+			status = "sent"
+		default:
+			return
+		}
+
+		msgIDs := make([]string, len(v.MessageIDs))
+		for i, id := range v.MessageIDs {
+			msgIDs[i] = string(id)
+		}
+
+		if t.messageStore != nil {
+			chatJID := v.Chat.String()
+			_ = t.messageStore.UpdateMessageStatus(msgIDs, chatJID, status)
+		}
 	case *events.HistorySync:
 		t.handleTenantHistorySync(v)
 	case *events.Connected:

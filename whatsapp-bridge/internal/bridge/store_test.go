@@ -78,6 +78,29 @@ func TestMessageStore_AllOperations(t *testing.T) {
 	if msgs[0].Content != "Media caption" || msgs[1].Content != "Hello text" {
 		t.Errorf("unexpected message order or content: %+v", msgs)
 	}
+	if msgs[0].Status != "sent" || msgs[1].Status != "delivered" {
+		t.Errorf("unexpected initial message status: msg2=%s, msg1=%s", msgs[0].Status, msgs[1].Status)
+	}
+
+	// Test UpdateMessageStatus progression
+	_ = store.UpdateMessageStatus([]string{"msg2"}, "chat1@s.whatsapp.net", "delivered")
+	msgsAfterDelivered, _ := store.GetMessages("chat1@s.whatsapp.net", 10)
+	if msgsAfterDelivered[0].Status != "delivered" {
+		t.Errorf("expected msg2 status 'delivered', got %s", msgsAfterDelivered[0].Status)
+	}
+
+	_ = store.UpdateMessageStatus([]string{"msg2"}, "chat1@s.whatsapp.net", "read")
+	msgsAfterRead, _ := store.GetMessages("chat1@s.whatsapp.net", 10)
+	if msgsAfterRead[0].Status != "read" {
+		t.Errorf("expected msg2 status 'read', got %s", msgsAfterRead[0].Status)
+	}
+
+	// Ensure demotion does not happen (read -> sent is ignored)
+	_ = store.UpdateMessageStatus([]string{"msg2"}, "chat1@s.whatsapp.net", "sent")
+	msgsAfterDemotionAttempt, _ := store.GetMessages("chat1@s.whatsapp.net", 10)
+	if msgsAfterDemotionAttempt[0].Status != "read" {
+		t.Errorf("expected msg2 status to stay 'read', got %s", msgsAfterDemotionAttempt[0].Status)
+	}
 
 	// 5. StorePollVote with empty pollMsgID (skipped)
 	err = store.StorePollVote("", "voter@s.whatsapp.net", "question", "option", now)

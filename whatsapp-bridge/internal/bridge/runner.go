@@ -113,6 +113,8 @@ func Run(args []string) error {
 			}
 		case *events.HistorySync:
 			handleHistorySync(client, messageStore, v, logger)
+		case *events.Receipt:
+			handleReceipt(messageStore, v, logger)
 		case *events.Connected:
 			logger.Infof("Connected to WhatsApp")
 		case *events.LoggedOut:

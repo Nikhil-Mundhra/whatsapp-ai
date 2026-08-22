@@ -148,7 +148,8 @@ def generate_reply(history: str, model: str = DEFAULT_MODEL, think: bool = True)
             resp.raise_for_status()
             data = resp.json()
             choice = data["choices"][0]["message"]
-            content = choice.get("content", "").strip()
+            raw_content = choice.get("content") or ""
+            content = raw_content.strip()
 
             # If reasoning details were returned, log them for transparency
             if choice.get("reasoning_details"):

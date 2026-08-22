@@ -349,10 +349,12 @@ CREATE TABLE IF NOT EXISTS messages (
     file_sha256 BLOB,
     file_enc_sha256 BLOB,
     file_length INTEGER,
-    origin TEXT, -- 'remote' | 'phone' | 'api'
+    origin TEXT, -- 'remote' | 'phone' | 'api' | 'takeover'
+    status TEXT DEFAULT 'sent', -- 'sent' | 'delivered' | 'read'
     PRIMARY KEY (id, chat_jid),
-    FOREIGN KEY (chat_jid) REFERENCES chats(jid)
+    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 );
+CREATE INDEX IF NOT EXISTS idx_messages_chat_time ON messages(chat_jid, timestamp DESC);
 
 CREATE TABLE IF NOT EXISTS poll_votes (
     poll_msg_id TEXT,
@@ -369,7 +371,8 @@ CREATE TABLE IF NOT EXISTS chat_settings (
     friend_circle TEXT,
     custom_prompt TEXT,
     model TEXT,
-    updated_at TIMESTAMP
+    updated_at TIMESTAMP,
+    FOREIGN KEY (jid) REFERENCES chats(jid) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS semantic_memories (
@@ -379,9 +382,57 @@ CREATE TABLE IF NOT EXISTS semantic_memories (
     snippet TEXT,
     embedding BLOB,
     timestamp TIMESTAMP,
-    token_count INTEGER
+    token_count INTEGER,
+    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_semantic_memories_chat ON semantic_memories(chat_jid, timestamp);
+
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id TEXT PRIMARY KEY,
+    tenant_hash TEXT NOT NULL,
+    calendar_id TEXT NOT NULL,
+    summary TEXT,
+    description TEXT,
+    location TEXT,
+    start_utc TIMESTAMP NOT NULL,
+    end_utc TIMESTAMP NOT NULL,
+    is_all_day BOOLEAN DEFAULT 0,
+    status TEXT DEFAULT 'confirmed',
+    updated_at TIMESTAMP NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cal_events_time ON calendar_events(tenant_hash, start_utc, end_utc);
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+    id TEXT PRIMARY KEY,
+    tenant_hash TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    poll_msg_id TEXT UNIQUE,
+    action_type TEXT NOT NULL,
+    action_payload TEXT NOT NULL,
+    draft_reply_text TEXT NOT NULL,
+    status TEXT DEFAULT 'pending',
+    created_at TIMESTAMP NOT NULL,
+    expires_at TIMESTAMP NOT NULL,
+    executed_at TIMESTAMP,
+    error_message TEXT,
+    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_pending_actions_poll ON pending_actions(tenant_hash, poll_msg_id);
+CREATE INDEX IF NOT EXISTS idx_pending_actions_status ON pending_actions(tenant_hash, status);
+
+CREATE TABLE IF NOT EXISTS tool_executions (
+    id TEXT PRIMARY KEY,
+    tenant_hash TEXT NOT NULL,
+    chat_jid TEXT NOT NULL,
+    tool_name TEXT NOT NULL,
+    input_payload TEXT NOT NULL,
+    output_payload TEXT NOT NULL,
+    execution_duration_ms INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    FOREIGN KEY (chat_jid) REFERENCES chats(jid) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tool_exec_tenant ON tool_executions(tenant_hash, created_at);
 ```
 
 ### Vercel KV (Redis)
@@ -399,10 +450,10 @@ SETEX otp:K9X2P4 600 '{"hash":"K9X2P4","code":"584920","ownerPhone":"+9170604100
 # Superadmin 2FA OTP Challenge (10 min TTL)
 SETEX superadmin:otp:master 600 '{"code":"492018","phone":"917060410033","attempts":0,"expiresAt":1723760600000}'
 
-# Authenticated Session JWT / Revocation List (30 days TTL)
-SETEX session:<jwt_token> 2592000 '{"token":"<jwt_token>","hash":"K9X2P4","createdAt":1723760000000,"expiresAt":1726352000000}'
-SETEX revoked:<jwt_token> 2592000 '1'
-SETEX superadmin:revoked:<jwt_token> 604800 '1'
+# Authenticated Session JWT / Revocation List (Keyed by SHA-256 Token Hash, 30 days TTL)
+SETEX session:<sha256_hash> 2592000 '{"token":"<jwt_token>","hash":"K9X2P4","createdAt":1723760000000,"expiresAt":1726352000000}'
+SETEX revoked:<sha256_hash> 2592000 '1'
+SETEX superadmin:revoked:<sha256_hash> 604800 '1'
 
 # Poll Entry
 HSET poll:K9X2P4:msg_12345 data '{"id":"msg_12345","hash":"K9X2P4","contactDisplay":"Alex","question":"Take over?","options":["Send 1 text","5 minutes","2 hours","Deny"],"status":"pending","createdAt":1723760100000}'

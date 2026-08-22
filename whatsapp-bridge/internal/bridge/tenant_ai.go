@@ -767,8 +767,20 @@ func (t *Tenant) replyToChat(targetJID types.JID) {
 	if latestIncomingText != "" && DetectSchedulingIntent(latestIncomingText) {
 		startUTC, endUTC, ok := ResolveQueryWindow(latestIncomingText, latestIncomingTime, loc)
 		if ok && t.messageStore != nil {
-			evs, _ := t.messageStore.GetCalendarEventsInRange(t.Hash, startUTC, endUTC)
-			calGrounding := FormatCalendarAvailability(evs, startUTC, endUTC, loc)
+			var activeCalIDs []string
+			calNames := make(map[string]string)
+			for _, c := range t.calendars {
+				if c.Enabled {
+					calID := c.ID
+					if calID == "" {
+						calID = "default"
+					}
+					activeCalIDs = append(activeCalIDs, calID)
+					calNames[calID] = c.Name
+				}
+			}
+			evs, _ := t.messageStore.GetCalendarEventsForCalendarsInRange(t.Hash, activeCalIDs, startUTC, endUTC)
+			calGrounding := FormatCalendarAvailability(evs, startUTC, endUTC, loc, calNames)
 			if calGrounding != "" {
 				systemPrompt += "\n" + calGrounding
 			}

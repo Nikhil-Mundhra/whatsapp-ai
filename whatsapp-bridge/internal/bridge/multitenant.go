@@ -22,20 +22,30 @@ import (
 	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
+// CalendarFeedConfig represents an individual synced iCal calendar feed.
+type CalendarFeedConfig struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Color   string `json:"color,omitempty"`
+	Enabled bool   `json:"enabled"`
+}
+
 // TenantConfig is persisted to store/tenants/<hash>/config.json.
 type TenantConfig struct {
-	OwnerPhone                    string   `json:"ownerPhone"`
-	Recipients                    []string `json:"recipients"`
-	AIApiKey                      string   `json:"aiApiKey"`
-	AIModel                       string   `json:"aiModel"`
-	VoiceNoteTranscriptionEnabled *bool    `json:"voiceNoteTranscriptionEnabled,omitempty"`
-	GroqApiKey                    string   `json:"groqApiKey,omitempty"`
-	VisionEnabled                 *bool    `json:"visionEnabled,omitempty"`
-	VisionApiKey                  string   `json:"visionApiKey,omitempty"`
-	VisionModel                   string   `json:"visionModel,omitempty"`
-	CalendarFeedURL               string   `json:"calendarFeedUrl,omitempty"`
-	SearchEnabled                 *bool    `json:"searchEnabled,omitempty"`
-	Timezone                      string   `json:"timezone,omitempty"`
+	OwnerPhone                    string               `json:"ownerPhone"`
+	Recipients                    []string             `json:"recipients"`
+	AIApiKey                      string               `json:"aiApiKey"`
+	AIModel                       string               `json:"aiModel"`
+	VoiceNoteTranscriptionEnabled *bool                `json:"voiceNoteTranscriptionEnabled,omitempty"`
+	GroqApiKey                    string               `json:"groqApiKey,omitempty"`
+	VisionEnabled                 *bool                `json:"visionEnabled,omitempty"`
+	VisionApiKey                  string               `json:"visionApiKey,omitempty"`
+	VisionModel                   string               `json:"visionModel,omitempty"`
+	CalendarFeedURL               string               `json:"calendarFeedUrl,omitempty"`
+	Calendars                     []CalendarFeedConfig `json:"calendars,omitempty"`
+	SearchEnabled                 *bool                `json:"searchEnabled,omitempty"`
+	Timezone                      string               `json:"timezone,omitempty"`
 }
 
 // Tenant is a single linked WhatsApp account (one per setup hash).
@@ -56,6 +66,7 @@ type Tenant struct {
 	visionApiKey                  string
 	visionModel                   string
 	calendarFeedURL               string
+	calendars                     []CalendarFeedConfig
 	searchEnabled                 bool
 	timezone                      string
 
@@ -294,13 +305,19 @@ func (m *TenantManager) checkAndReconnectTenants() {
 	for _, t := range tenants {
 		t.expireInactiveSessions(5 * time.Minute)
 
+		// Run periodic WAL checkpoint and expired pending actions housekeeping
 		t.mu.Lock()
+		ms := t.messageStore
 		paired := t.paired
 		hasCreds := t.client != nil && t.client.Store != nil && t.client.Store.ID != nil
 		connected := t.client != nil && t.client.IsConnected()
 		pairing := t.pairing
 		isReconnecting := t.isReconnecting
 		t.mu.Unlock()
+
+		if ms != nil {
+			_ = ms.PerformHousekeeping()
+		}
 
 		// If the tenant should be connected but is dropped, trigger auto-reconnect
 		if (paired || hasCreds) && !connected && !pairing && !isReconnecting {
@@ -396,6 +413,7 @@ func (t *Tenant) saveConfig() {
 		VisionApiKey:                  t.visionApiKey,
 		VisionModel:                   t.visionModel,
 		CalendarFeedURL:               t.calendarFeedURL,
+		Calendars:                     t.calendars,
 		SearchEnabled:                 &sEnabled,
 		Timezone:                      t.timezone,
 	}
@@ -434,6 +452,18 @@ func (t *Tenant) loadConfig() {
 			t.visionModel = cfg.VisionModel
 		}
 		t.calendarFeedURL = cfg.CalendarFeedURL
+		if len(cfg.Calendars) > 0 {
+			t.calendars = cfg.Calendars
+		} else if cfg.CalendarFeedURL != "" {
+			t.calendars = []CalendarFeedConfig{
+				{
+					ID:      "default",
+					Name:    "Primary Calendar",
+					URL:     cfg.CalendarFeedURL,
+					Enabled: true,
+				},
+			}
+		}
 		if cfg.SearchEnabled != nil {
 			t.searchEnabled = *cfg.SearchEnabled
 		}
@@ -685,6 +715,10 @@ func (t *Tenant) status() map[string]interface{} {
 		"visionEnabled":                 t.visionEnabled,
 		"visionApiKeySet":               t.visionApiKey != "",
 		"visionModel":                   t.visionModel,
+		"calendarFeedUrl":               t.calendarFeedURL,
+		"calendars":                     t.calendars,
+		"timezone":                      t.timezone,
+		"searchEnabled":                 t.searchEnabled,
 		"reconnectAttempts":             t.reconnectAttempts,
 		"lastError":         t.lastError,
 		"connectedAt":       t.connectedAt.Format(time.RFC3339),

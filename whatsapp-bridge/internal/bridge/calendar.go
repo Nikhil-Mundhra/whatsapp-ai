@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -244,6 +245,8 @@ func ParseICSFeed(r io.Reader, tenantHash, calendarID string, loc *time.Location
 	return events, nil
 }
 
+var calendarHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 // SyncTenantCalendarFeed downloads and stores events from an external iCal feed.
 func SyncTenantCalendarFeed(feedURL, tenantHash, calendarID string, store *MessageStore, loc *time.Location) (int, error) {
 	if feedURL == "" || tenantHash == "" || store == nil {
@@ -256,8 +259,7 @@ func SyncTenantCalendarFeed(feedURL, tenantHash, calendarID string, store *Messa
 		url = "https://" + url[9:]
 	}
 
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Get(url)
+	resp, err := calendarHTTPClient.Get(url)
 	if err != nil {
 		return 0, fmt.Errorf("failed to fetch calendar feed: %v", err)
 	}
@@ -279,10 +281,74 @@ func SyncTenantCalendarFeed(feedURL, tenantHash, calendarID string, store *Messa
 	return len(events), nil
 }
 
-// FormatCalendarAvailability produces a formatted availability block for prompt injection.
-func FormatCalendarAvailability(events []CalendarEvent, queryStart, queryEnd time.Time, loc *time.Location) string {
+// SyncAllTenantCalendars concurrently syncs all enabled calendar feeds configured for a tenant.
+func SyncAllTenantCalendars(tenantHash string, calendars []CalendarFeedConfig, store *MessageStore, loc *time.Location) (int, error) {
+	if tenantHash == "" || store == nil {
+		return 0, fmt.Errorf("invalid tenant or store")
+	}
+
+	var activeFeeds []CalendarFeedConfig
+	for _, cal := range calendars {
+		if cal.Enabled && strings.TrimSpace(cal.URL) != "" {
+			activeFeeds = append(activeFeeds, cal)
+		}
+	}
+
+	if len(activeFeeds) == 0 {
+		return 0, nil
+	}
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	totalEvents := 0
+	var firstErr error
+
+	for _, feed := range activeFeeds {
+		wg.Add(1)
+		go func(f CalendarFeedConfig) {
+			defer wg.Done()
+			calID := f.ID
+			if calID == "" {
+				calID = "default"
+			}
+			count, err := SyncTenantCalendarFeed(f.URL, tenantHash, calID, store, loc)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if firstErr == nil {
+					firstErr = fmt.Errorf("calendar '%s' sync failed: %v", f.Name, err)
+				}
+			} else {
+				totalEvents += count
+			}
+		}(feed)
+	}
+
+	wg.Wait()
+	return totalEvents, firstErr
+}
+
+// mergedEventSlot represents an aggregated event slot with concatenated calendar sources.
+type mergedEventSlot struct {
+	summary       string
+	startUTC      time.Time
+	endUTC        time.Time
+	isAllDay      bool
+	calendarNames []string
+}
+
+// FormatCalendarAvailability produces a formatted availability block for prompt injection,
+// concatenating completely identical events across feeds into unified entries.
+func FormatCalendarAvailability(events []CalendarEvent, queryStart, queryEnd time.Time, loc *time.Location, calNames ...map[string]string) string {
 	if loc == nil {
 		loc = time.UTC
+	}
+
+	var nameMap map[string]string
+	if len(calNames) > 0 && calNames[0] != nil {
+		nameMap = calNames[0]
+	} else {
+		nameMap = make(map[string]string)
 	}
 
 	startLocal := queryStart.In(loc)
@@ -302,22 +368,84 @@ func FormatCalendarAvailability(events []CalendarEvent, queryStart, queryEnd tim
 		return sb.String()
 	}
 
-	// Sort events by start time
+	// Sort raw events by start time, then end time, then summary
 	sort.Slice(events, func(i, j int) bool {
-		return events[i].StartUTC.Before(events[j].StartUTC)
+		if !events[i].StartUTC.Equal(events[j].StartUTC) {
+			return events[i].StartUTC.Before(events[j].StartUTC)
+		}
+		if !events[i].EndUTC.Equal(events[j].EndUTC) {
+			return events[i].EndUTC.Before(events[j].EndUTC)
+		}
+		return events[i].Summary < events[j].Summary
 	})
 
-	sb.WriteString("- Scheduled Events / Busy Slots:\n")
+	// Deduplicate and concatenate completely identical events
+	var mergedSlots []mergedEventSlot
 	for _, ev := range events {
-		evStart := ev.StartUTC.In(loc)
-		evEnd := ev.EndUTC.In(loc)
-		if ev.IsAllDay {
-			sb.WriteString(fmt.Sprintf("  * [ALL-DAY] %s: BUSY - %s\n", evStart.Format("Mon Jan 02"), ev.Summary))
+		calLabel := nameMap[ev.CalendarID]
+		if calLabel == "" {
+			calLabel = ev.CalendarID
+		}
+
+		matchedIdx := -1
+		for idx, slot := range mergedSlots {
+			// Check if completely identical: same start, end, all-day status, and summary
+			if slot.startUTC.Equal(ev.StartUTC) &&
+				slot.endUTC.Equal(ev.EndUTC) &&
+				slot.isAllDay == ev.IsAllDay &&
+				strings.EqualFold(strings.TrimSpace(slot.summary), strings.TrimSpace(ev.Summary)) {
+				matchedIdx = idx
+				break
+			}
+		}
+
+		if matchedIdx != -1 {
+			// Concatenate calendar source name if not already listed
+			if calLabel != "" {
+				alreadyHas := false
+				for _, name := range mergedSlots[matchedIdx].calendarNames {
+					if strings.EqualFold(name, calLabel) {
+						alreadyHas = true
+						break
+					}
+				}
+				if !alreadyHas {
+					mergedSlots[matchedIdx].calendarNames = append(mergedSlots[matchedIdx].calendarNames, calLabel)
+				}
+			}
 		} else {
-			sb.WriteString(fmt.Sprintf("  * %s - %s: BUSY - %s\n",
+			var initNames []string
+			if calLabel != "" && calLabel != "default" {
+				initNames = append(initNames, calLabel)
+			}
+			mergedSlots = append(mergedSlots, mergedEventSlot{
+				summary:       strings.TrimSpace(ev.Summary),
+				startUTC:      ev.StartUTC,
+				endUTC:        ev.EndUTC,
+				isAllDay:      ev.IsAllDay,
+				calendarNames: initNames,
+			})
+		}
+	}
+
+	sb.WriteString("- Scheduled Events / Busy Slots:\n")
+	for _, slot := range mergedSlots {
+		evStart := slot.startUTC.In(loc)
+		evEnd := slot.endUTC.In(loc)
+
+		calTag := ""
+		if len(slot.calendarNames) > 0 {
+			calTag = fmt.Sprintf(" [%s]", strings.Join(slot.calendarNames, ", "))
+		}
+
+		if slot.isAllDay {
+			sb.WriteString(fmt.Sprintf("  * [ALL-DAY] %s: BUSY - %s%s\n", evStart.Format("Mon Jan 02"), slot.summary, calTag))
+		} else {
+			sb.WriteString(fmt.Sprintf("  * %s - %s: BUSY - %s%s\n",
 				evStart.Format("Mon Jan 02 15:04"),
 				evEnd.Format("15:04"),
-				ev.Summary,
+				slot.summary,
+				calTag,
 			))
 		}
 	}
