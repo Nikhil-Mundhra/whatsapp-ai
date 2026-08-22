@@ -28,6 +28,7 @@ venv/
 ENV/
 .pytest_cache/
 .coverage
+coverage.out
 
 # Node.js & Next.js
 node_modules/
