@@ -32,11 +32,31 @@ def _post_bridge_api(endpoint: str, payload: dict) -> Tuple[bool, str, Optional[
     except Exception as e:
         return False, f"Unexpected error: {str(e)}", None
 
+def _parse_sqlite_timestamp(val) -> datetime:
+    """Parse SQLite timestamp string or return datetime instance safely."""
+    if isinstance(val, datetime):
+        return val
+    if not val:
+        return datetime.now()
+    s = str(val).strip()
+    if s.endswith("Z") or s.endswith("z"):
+        s = s[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(s)
+    except Exception:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(s, fmt)
+        except Exception:
+            pass
+    return datetime.now()
+
 def _row_to_message(row: tuple) -> Message:
     """Convert standard message database row to Message dataclass."""
     if len(row) >= 11:
         return Message(
-            timestamp=datetime.fromisoformat(row[0]),
+            timestamp=_parse_sqlite_timestamp(row[0]),
             sender=row[1],
             chat_name=row[2],
             content=row[3],
@@ -49,7 +69,7 @@ def _row_to_message(row: tuple) -> Message:
         )
     if len(row) >= 10:
         return Message(
-            timestamp=datetime.fromisoformat(row[0]),
+            timestamp=_parse_sqlite_timestamp(row[0]),
             sender=row[1],
             chat_name=row[2],
             content=row[3],
@@ -61,7 +81,7 @@ def _row_to_message(row: tuple) -> Message:
             origin=row[9],
         )
     return Message(
-        timestamp=datetime.fromisoformat(row[0]),
+        timestamp=_parse_sqlite_timestamp(row[0]),
         sender=row[1],
         chat_name=row[2],
         content=row[3],
@@ -76,7 +96,7 @@ def _row_to_chat(row: tuple) -> Chat:
     return Chat(
         jid=row[0],
         name=row[1],
-        last_message_time=datetime.fromisoformat(row[2]) if row[2] else None,
+        last_message_time=_parse_sqlite_timestamp(row[2]) if row[2] else None,
         last_message=row[3],
         last_sender=row[4],
         last_is_from_me=row[5],
@@ -391,6 +411,7 @@ def get_message_context(
         """, (msg_data[7], msg_data[0], before))
         
         before_messages = [_row_to_message(msg) for msg in cursor.fetchall()]
+        before_messages.reverse()
         
         # Get messages after
         cursor.execute("""
