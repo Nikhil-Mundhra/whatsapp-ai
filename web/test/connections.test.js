@@ -8,6 +8,8 @@ import {
   deleteConnection,
   getBridgeHeaders,
   maskApiKey,
+  maskCalendarUrl,
+  maskCalendarFeeds,
 } from "../lib/connections.js";
 import { _setKv } from "../lib/polls.js";
 
@@ -283,5 +285,51 @@ test("connections.js unit tests", async (t) => {
     assert.equal(maskApiKey("sk-ant-api03-abcdef123456"), "sk-ant••••••••3456");
     assert.equal(maskApiKey("AIzaSyDa-1234567890abcdef"), "AIzaSy••••••••cdef");
     assert.equal(maskApiKey("gsk_1234567890abcdef"), "gsk_1••••••••cdef");
+  });
+
+  await t.test("maskCalendarUrl masks valid and invalid URLs", () => {
+    assert.equal(maskCalendarUrl(""), "");
+    assert.equal(maskCalendarUrl(null), "");
+    assert.equal(maskCalendarUrl(undefined), "");
+    assert.equal(
+      maskCalendarUrl("https://calendar.google.com/calendar/ical/secret12345/basic.ics"),
+      "https://calendar.google.com/••••••••/basic.ics"
+    );
+    assert.equal(
+      maskCalendarUrl("webcal://p50-caldav.icloud.com/published/2/secretkey999"),
+      "https://p50-caldav.icloud.com/••••••••/basic.ics"
+    );
+    assert.equal(maskCalendarUrl("short_url"), "shor••••••");
+    assert.equal(maskCalendarUrl("very_long_non_url_string_that_is_long"), "very_long_••••••••_is_long");
+  });
+
+  await t.test("maskCalendarFeeds masks array of calendar feed configurations", () => {
+    assert.deepEqual(maskCalendarFeeds(null), []);
+    assert.deepEqual(maskCalendarFeeds("not-an-array"), []);
+
+    const input = [
+      { id: "cal_1", name: "Work Google", url: "https://calendar.google.com/calendar/ical/user/basic.ics", enabled: true },
+      { url: "https://outlook.office365.com/owa/calendar/secret/reachcalendar.ics", enabled: false },
+      { id: "cal_3", name: "Empty URL Cal", url: "", enabled: true },
+    ];
+
+    const masked = maskCalendarFeeds(input);
+    assert.equal(masked.length, 3);
+
+    assert.equal(masked[0].id, "cal_1");
+    assert.equal(masked[0].name, "Work Google");
+    assert.equal(masked[0].urlSet, true);
+    assert.equal(masked[0].urlMasked, "https://calendar.google.com/••••••••/basic.ics");
+    assert.equal(masked[0].enabled, true);
+
+    assert.equal(masked[1].id, "cal_2");
+    assert.equal(masked[1].name, "Calendar 2");
+    assert.equal(masked[1].urlSet, true);
+    assert.equal(masked[1].enabled, false);
+
+    assert.equal(masked[2].id, "cal_3");
+    assert.equal(masked[2].urlSet, false);
+    assert.equal(masked[2].urlMasked, "");
+    assert.equal(masked[2].enabled, true);
   });
 });

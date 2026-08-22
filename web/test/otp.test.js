@@ -12,6 +12,7 @@ import {
   verifySession,
   createSessionForConnection,
   revokeSession,
+  hashToken,
 } from "../lib/connections.js";
 import { _setKv } from "../lib/polls.js";
 
@@ -287,7 +288,7 @@ test("OTP & Session Authentication Unit Tests", async (t) => {
       assert.equal(dupRes.token, res.token);
 
       // Verify session is stored in KV
-      assert.ok(kvStore.has(`session:${res.token}`));
+      assert.ok(kvStore.has(`session:${hashToken(res.token)}`));
 
       // Verify session can be verified
       const isSessionValid = await verifySession("VALID1", res.token);

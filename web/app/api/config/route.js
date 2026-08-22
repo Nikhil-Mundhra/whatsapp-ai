@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server.js";
 import { getConfig, saveConfig } from "../../../lib/config.js";
-import { maskApiKey, maskCalendarUrl } from "../../../lib/connections.js";
+import { maskApiKey, maskCalendarUrl, maskCalendarFeeds } from "../../../lib/connections.js";
 import { hasSuperadminGroqKey } from "../../../lib/superadmin.js";
 
 export async function GET() {
@@ -9,6 +9,15 @@ export async function GET() {
   const superadminHasGroq = await hasSuperadminGroqKey();
   const { aiApiKey, groqApiKey, visionApiKey, ...rest } = config;
   const calUrl = config.calendarFeedUrl || "";
+  let rawCalendars = config.calendars;
+  if (!rawCalendars || !Array.isArray(rawCalendars) || rawCalendars.length === 0) {
+    if (calUrl) {
+      rawCalendars = [{ id: "default", name: "Primary Calendar", url: calUrl, enabled: true }];
+    } else {
+      rawCalendars = [];
+    }
+  }
+
   return NextResponse.json({
     config: {
       ...rest,
@@ -25,6 +34,7 @@ export async function GET() {
       calendarFeedUrl: calUrl,
       calendarFeedUrlSet: Boolean(calUrl),
       calendarFeedUrlMasked: calUrl ? maskCalendarUrl(calUrl) : "",
+      calendars: maskCalendarFeeds(rawCalendars),
       timezone: config.timezone || "UTC",
       searchEnabled: config.searchEnabled !== undefined ? Boolean(config.searchEnabled) : true,
     },
@@ -95,6 +105,14 @@ export async function POST(req) {
   if (body.calendarFeedUrl !== undefined) {
     next.calendarFeedUrl = String(body.calendarFeedUrl).trim();
   }
+  if (body.calendars !== undefined && Array.isArray(body.calendars)) {
+    next.calendars = body.calendars.map((c, i) => ({
+      id: String(c.id || `cal_${i + 1}`).trim(),
+      name: String(c.name || `Calendar ${i + 1}`).trim(),
+      url: String(c.url || "").trim(),
+      enabled: c.enabled !== false,
+    }));
+  }
   if (body.timezone !== undefined) {
     next.timezone = String(body.timezone).trim();
   }
@@ -104,6 +122,15 @@ export async function POST(req) {
 
   await saveConfig(next);
   const superadminHasGroq = await hasSuperadminGroqKey();
+  let rawCalendars = next.calendars;
+  if (!rawCalendars || !Array.isArray(rawCalendars) || rawCalendars.length === 0) {
+    if (next.calendarFeedUrl) {
+      rawCalendars = [{ id: "default", name: "Primary Calendar", url: next.calendarFeedUrl, enabled: true }];
+    } else {
+      rawCalendars = [];
+    }
+  }
+
   return NextResponse.json({
     config: {
       ownerPhone: next.ownerPhone,
@@ -122,6 +149,7 @@ export async function POST(req) {
       calendarFeedUrl: next.calendarFeedUrl || "",
       calendarFeedUrlSet: Boolean(next.calendarFeedUrl),
       calendarFeedUrlMasked: next.calendarFeedUrl ? maskCalendarUrl(next.calendarFeedUrl) : "",
+      calendars: maskCalendarFeeds(rawCalendars),
       timezone: next.timezone || "UTC",
       searchEnabled: next.searchEnabled !== undefined ? Boolean(next.searchEnabled) : true,
     },

@@ -79,7 +79,8 @@ function setupTestDatabases() {
       timestamp INTEGER,
       is_from_me INTEGER,
       media_type TEXT,
-      origin TEXT
+      origin TEXT,
+      status TEXT
     );
   `);
 
@@ -90,16 +91,16 @@ function setupTestDatabases() {
   insertChat.run("status@broadcast", "Broadcast", 4000);
 
   const insertMsg = msgDb.prepare(`
-    INSERT INTO messages (id, chat_jid, sender, content, timestamp, is_from_me, media_type, origin)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO messages (id, chat_jid, sender, content, timestamp, is_from_me, media_type, origin, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  insertMsg.run("msg1", "1111111111@s.whatsapp.net", "1111111111@s.whatsapp.net", "Hello Alice", 1000, 0, "", "user");
-  insertMsg.run("msg2", "1111111111@s.whatsapp.net", "me@s.whatsapp.net", "Hi there", 1050, 1, "", "ai");
-  insertMsg.run("msg3", "6666666666@s.whatsapp.net", "6666666666@s.whatsapp.net", "Frank here", 2000, 0, "image", "takeover");
-  insertMsg.run("msg4", "123456789-group@g.us", "1111111111@s.whatsapp.net", "Group msg", 3000, 0, "", "user");
-  insertMsg.run("msg5", "status@broadcast", "me@s.whatsapp.net", "Broadcast msg", 4000, 1, "", "user");
+  insertMsg.run("msg1", "1111111111@s.whatsapp.net", "1111111111@s.whatsapp.net", "Hello Alice", 1000, 0, "", "user", "delivered");
+  insertMsg.run("msg2", "1111111111@s.whatsapp.net", "me@s.whatsapp.net", "Hi there", 1050, 1, "", "ai", "read");
+  insertMsg.run("msg3", "6666666666@s.whatsapp.net", "6666666666@s.whatsapp.net", "Frank here", 2000, 0, "image", "takeover", "delivered");
+  insertMsg.run("msg4", "123456789-group@g.us", "1111111111@s.whatsapp.net", "Group msg", 3000, 0, "", "user", "read");
+  insertMsg.run("msg5", "status@broadcast", "me@s.whatsapp.net", "Broadcast msg", 4000, 1, "", "user", "sent");
   // Message without id to test id fallback `${timestamp}-${sender}`
-  insertMsg.run(null, "1111111111@s.whatsapp.net", "1111111111@s.whatsapp.net", "No id msg", 5000, 0, "", "user");
+  insertMsg.run(null, "1111111111@s.whatsapp.net", "1111111111@s.whatsapp.net", "No id msg", 5000, 0, "", "user", null);
   msgDb.close();
 }
 
@@ -175,10 +176,16 @@ test("sqlite.js unit tests", async (t) => {
     assert.ok(aiMsg);
     assert.equal(aiMsg.isAi, true);
     assert.equal(aiMsg.isFromMe, true);
+    assert.equal(aiMsg.status, "read");
+
+    const deliveredMsg = msgs.find((m) => m.id === "msg1");
+    assert.ok(deliveredMsg);
+    assert.equal(deliveredMsg.status, "delivered");
 
     const noIdMsg = msgs.find((m) => m.content === "No id msg");
     assert.ok(noIdMsg);
     assert.equal(noIdMsg.id, "5000-1111111111@s.whatsapp.net");
+    assert.equal(noIdMsg.status, "delivered"); // Default fallback for incoming message without explicit status
   });
 
   await t.test("getLocalMessages queries all recent messages when chatJid is empty", () => {

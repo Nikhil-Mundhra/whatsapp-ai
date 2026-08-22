@@ -14,7 +14,8 @@ export async function GET(req, props) {
   // 1. Fetch from VM Bridge API first
   if (BRIDGE_URL) {
     try {
-      const res = await fetch(`${BRIDGE_URL}/api/connections/${hash}/messages?limit=${limit}`, {
+      const bridgeUrl = `${BRIDGE_URL}/api/connections/${encodeURIComponent(hash)}/messages?limit=${limit}${chatJid ? `&chatJid=${encodeURIComponent(chatJid)}` : ""}`;
+      const res = await fetch(bridgeUrl, {
         headers: getBridgeHeaders({ "Content-Type": "application/json" }),
         cache: "no-store",
         signal: AbortSignal.timeout(5000),

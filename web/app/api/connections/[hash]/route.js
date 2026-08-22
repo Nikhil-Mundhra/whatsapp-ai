@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server.js";
-import { getConnection, updateConnection, getBridgeHeaders, maskApiKey, maskCalendarUrl, getBridgeUrl } from "../../../../lib/connections.js";
+import { getConnection, updateConnection, getBridgeHeaders, maskApiKey, maskCalendarUrl, maskCalendarFeeds, getBridgeUrl } from "../../../../lib/connections.js";
 import { hasSuperadminGroqKey } from "../../../../lib/superadmin.js";
 
 export async function GET(_req, props) {
@@ -46,6 +46,9 @@ export async function GET(_req, props) {
         if (conn.calendarFeedUrl === undefined && bridgeStatus.calendarFeedUrl) {
           patch.calendarFeedUrl = bridgeStatus.calendarFeedUrl;
         }
+        if (conn.calendars === undefined && bridgeStatus.calendars) {
+          patch.calendars = bridgeStatus.calendars;
+        }
         if (conn.timezone === undefined && bridgeStatus.timezone) {
           patch.timezone = bridgeStatus.timezone;
         }
@@ -64,6 +67,15 @@ export async function GET(_req, props) {
   const superadminHasGroq = await hasSuperadminGroqKey();
   const { aiApiKey, groqApiKey, visionApiKey, ...rest } = conn || {};
   const calUrl = conn?.calendarFeedUrl || bridgeStatus?.calendarFeedUrl || "";
+  let rawCalendars = conn?.calendars || bridgeStatus?.calendars;
+  if (!rawCalendars || !Array.isArray(rawCalendars) || rawCalendars.length === 0) {
+    if (calUrl) {
+      rawCalendars = [{ id: "default", name: "Primary Calendar", url: calUrl, enabled: true }];
+    } else {
+      rawCalendars = [];
+    }
+  }
+
   return NextResponse.json({
     connection: {
       ...rest,
@@ -93,6 +105,7 @@ export async function GET(_req, props) {
       calendarFeedUrl: calUrl,
       calendarFeedUrlSet: Boolean(calUrl),
       calendarFeedUrlMasked: calUrl ? maskCalendarUrl(calUrl) : "",
+      calendars: maskCalendarFeeds(rawCalendars),
       timezone: conn?.timezone || bridgeStatus?.timezone || "UTC",
       searchEnabled: conn?.searchEnabled !== undefined
         ? Boolean(conn.searchEnabled)
@@ -163,6 +176,14 @@ async function handleUpdate(req, props) {
   if (body.calendarFeedUrl !== undefined) {
     updates.calendarFeedUrl = String(body.calendarFeedUrl).trim();
   }
+  if (body.calendars !== undefined && Array.isArray(body.calendars)) {
+    updates.calendars = body.calendars.map((c, i) => ({
+      id: String(c.id || `cal_${i + 1}`).trim(),
+      name: String(c.name || `Calendar ${i + 1}`).trim(),
+      url: String(c.url || "").trim(),
+      enabled: c.enabled !== false,
+    }));
+  }
   if (body.timezone !== undefined) {
     updates.timezone = String(body.timezone).trim();
   }
@@ -190,6 +211,7 @@ async function handleUpdate(req, props) {
           visionApiKey: conn.visionApiKey,
           visionModel: conn.visionModel,
           calendarFeedUrl: conn.calendarFeedUrl,
+          calendars: conn.calendars,
           timezone: conn.timezone,
           searchEnabled: conn.searchEnabled,
         }),
@@ -202,6 +224,15 @@ async function handleUpdate(req, props) {
 
   const superadminHasGroq = await hasSuperadminGroqKey();
   const { aiApiKey, groqApiKey, visionApiKey, ...rest } = conn;
+  let rawCalendars = conn?.calendars;
+  if (!rawCalendars || !Array.isArray(rawCalendars) || rawCalendars.length === 0) {
+    if (conn?.calendarFeedUrl) {
+      rawCalendars = [{ id: "default", name: "Primary Calendar", url: conn.calendarFeedUrl, enabled: true }];
+    } else {
+      rawCalendars = [];
+    }
+  }
+
   return NextResponse.json({
     success: true,
     connection: {
@@ -214,6 +245,7 @@ async function handleUpdate(req, props) {
       calendarFeedUrl: conn.calendarFeedUrl || "",
       calendarFeedUrlSet: Boolean(conn.calendarFeedUrl),
       calendarFeedUrlMasked: conn.calendarFeedUrl ? maskCalendarUrl(conn.calendarFeedUrl) : "",
+      calendars: maskCalendarFeeds(rawCalendars),
       timezone: conn.timezone || "UTC",
       searchEnabled: conn.searchEnabled !== undefined ? Boolean(conn.searchEnabled) : true,
       hasSuperadminGroqFallback: superadminHasGroq,
