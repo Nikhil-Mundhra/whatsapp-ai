@@ -86,6 +86,33 @@ func handlePollVote(client *whatsmeow.Client, messageStore *MessageStore, msg *e
 	}
 }
 
+// handleReceipt handles delivery and read receipts
+func handleReceipt(messageStore *MessageStore, r *events.Receipt, logger waLog.Logger) {
+	if messageStore == nil || r == nil {
+		return
+	}
+	var status string
+	switch r.Type {
+	case types.ReceiptTypeRead, types.ReceiptTypeReadSelf, types.ReceiptTypePlayed, types.ReceiptTypePlayedSelf:
+		status = "read"
+	case types.ReceiptTypeDelivered:
+		status = "delivered"
+	case types.ReceiptTypeSender:
+		status = "sent"
+	default:
+		return
+	}
+
+	msgIDs := make([]string, len(r.MessageIDs))
+	for i, id := range r.MessageIDs {
+		msgIDs[i] = string(id)
+	}
+
+	if err := messageStore.UpdateMessageStatus(msgIDs, r.Chat.String(), status); err != nil && logger != nil {
+		logger.Warnf("Failed to update message status: %v", err)
+	}
+}
+
 // handleMessage handles regular incoming messages with media support
 func handleMessage(client *whatsmeow.Client, messageStore *MessageStore, msg *events.Message, logger waLog.Logger) {
 	// Save message to database
