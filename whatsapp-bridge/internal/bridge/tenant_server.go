@@ -74,6 +74,18 @@ func ConnectionsHandler(manager *TenantManager) http.HandlerFunc {
 	return connectionsHandler(manager)
 }
 
+func isValidTenantHash(hash string) bool {
+	if len(hash) == 0 || len(hash) > 64 {
+		return false
+	}
+	for _, c := range hash {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func connectionsHandler(manager *TenantManager) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !checkBridgeAuth(r) {
@@ -96,6 +108,11 @@ func connectionsHandler(manager *TenantManager) http.HandlerFunc {
 				return
 			}
 			http.Error(w, "invalid hash", http.StatusBadRequest)
+			return
+		}
+
+		if !isValidTenantHash(hash) {
+			http.Error(w, "invalid hash format", http.StatusBadRequest)
 			return
 		}
 
@@ -145,7 +162,11 @@ func handleProvisionOrUpdate(w http.ResponseWriter, r *http.Request, manager *Te
 		GroqApiKey                    *string     `json:"groqApiKey"`
 		VisionEnabled                 *bool       `json:"visionEnabled"`
 		VisionApiKey                  *string     `json:"visionApiKey"`
-		VisionModel                   string      `json:"visionModel"`
+		VisionModel                   string               `json:"visionModel"`
+		CalendarFeedURL               *string              `json:"calendarFeedUrl"`
+		Calendars                     []CalendarFeedConfig `json:"calendars"`
+		SearchEnabled                 *bool                `json:"searchEnabled"`
+		Timezone                      *string              `json:"timezone"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
@@ -187,6 +208,29 @@ func handleProvisionOrUpdate(w http.ResponseWriter, r *http.Request, manager *Te
 	if body.VisionApiKey != nil {
 		visionKey = *body.VisionApiKey
 	}
+	sEnabled := true
+	if body.SearchEnabled != nil {
+		sEnabled = *body.SearchEnabled
+	}
+	tz := "UTC"
+	if body.Timezone != nil && strings.TrimSpace(*body.Timezone) != "" {
+		tz = strings.TrimSpace(*body.Timezone)
+	}
+	calFeed := ""
+	if body.CalendarFeedURL != nil {
+		calFeed = strings.TrimSpace(*body.CalendarFeedURL)
+	}
+	calendars := body.Calendars
+	if len(calendars) == 0 && calFeed != "" {
+		calendars = []CalendarFeedConfig{
+			{
+				ID:      "default",
+				Name:    "Primary Calendar",
+				URL:     calFeed,
+				Enabled: true,
+			},
+		}
+	}
 
 	tenant := manager.Get(hash)
 	if tenant == nil {
@@ -202,6 +246,10 @@ func handleProvisionOrUpdate(w http.ResponseWriter, r *http.Request, manager *Te
 			visionEnabled:                 vEnabled,
 			visionApiKey:                  visionKey,
 			visionModel:                   vModel,
+			calendarFeedURL:               calFeed,
+			calendars:                     calendars,
+			searchEnabled:                 sEnabled,
+			timezone:                      tz,
 		}
 		tenant.saveConfig()
 		manager.Add(tenant)
@@ -232,6 +280,27 @@ func handleProvisionOrUpdate(w http.ResponseWriter, r *http.Request, manager *Te
 		}
 		if body.VisionModel != "" {
 			tenant.visionModel = body.VisionModel
+		}
+		if body.CalendarFeedURL != nil {
+			tenant.calendarFeedURL = *body.CalendarFeedURL
+		}
+		if body.Calendars != nil {
+			tenant.calendars = body.Calendars
+		} else if body.CalendarFeedURL != nil && *body.CalendarFeedURL != "" {
+			tenant.calendars = []CalendarFeedConfig{
+				{
+					ID:      "default",
+					Name:    "Primary Calendar",
+					URL:     *body.CalendarFeedURL,
+					Enabled: true,
+				},
+			}
+		}
+		if body.SearchEnabled != nil {
+			tenant.searchEnabled = *body.SearchEnabled
+		}
+		if body.Timezone != nil && strings.TrimSpace(*body.Timezone) != "" {
+			tenant.timezone = strings.TrimSpace(*body.Timezone)
 		}
 		tenant.saveConfig()
 	}
@@ -320,7 +389,11 @@ func handleRecentMessages(w http.ResponseWriter, r *http.Request, tenant *Tenant
 	if q := r.URL.Query().Get("limit"); q != "" {
 		fmt.Sscanf(q, "%d", &limit)
 	}
-	msgs, err := tenant.messageStore.GetRecentMessages(limit)
+	chatJID := r.URL.Query().Get("chatJid")
+	if chatJID == "" {
+		chatJID = r.URL.Query().Get("jid")
+	}
+	msgs, err := tenant.messageStore.GetRecentMessagesForChat(chatJID, limit)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
